@@ -1,12 +1,45 @@
 --[[
-    ZERO HUB v2 — Luau / Rayfield Gen2
-    Correções:
-      1. Ordem de declaração: scanRemotes, toggleScannerUI, getClosestTarget
-         definidos ANTES de qualquer callback/uso.
-      2. CoreGui protegido por pcall + fallback gethui()/PlayerGui.
-      3. Erro real do Rayfield exposto (sem pcall engolindo).
-      4. Hook cobre FireServer, InvokeServer, Raycast e FindPartOnRayWithIgnoreList.
+    ZERO HUB v3 — Luau / Rayfield
+    Correções sobre a v2:
+      · Loader: sirius.menu/rayfield (o /gen2 não existe) + fallback GitHub raw
+      · CreateTab: posicional — Window:CreateTab("Nome", "icone")
+      · CreateKeybind: recebe string; comparado com KeyCode.Name / UserInputType.Name
+      · Overlay de erro: qualquer falha aparece em tela vermelha legível
+      · httpGet com fallback (game.HttpGet → syn.request → request)
 ]]
+
+-- ============================================================
+-- OVERLAY DE ERRO (aparece se qualquer coisa falhar)
+-- ============================================================
+local function showErrorOverlay(msg)
+    pcall(function()
+        local parent = (gethui and gethui()) or game:GetService("CoreGui") or game.Players.LocalPlayer:WaitForChild("PlayerGui")
+        local sg = Instance.new("ScreenGui")
+        sg.Name = "ZeroHubError"
+        sg.ResetOnSpawn = false
+        sg.IgnoreGuiInset = true
+        sg.Parent = parent
+        local lbl = Instance.new("TextLabel")
+        lbl.Size = UDim2.new(1, -40, 0, 260)
+        lbl.Position = UDim2.new(0, 20, 0, 20)
+        lbl.BackgroundColor3 = Color3.fromRGB(40, 0, 0)
+        lbl.BorderSizePixel = 0
+        lbl.TextColor3 = Color3.fromRGB(255, 120, 120)
+        lbl.TextSize = 14
+        lbl.Font = Enum.Font.Code
+        lbl.TextWrapped = true
+        lbl.TextXAlignment = Enum.TextXAlignment.Left
+        lbl.TextYAlignment = Enum.TextYAlignment.Top
+        lbl.Text = "[ZERO HUB] Erro:\n\n" .. tostring(msg)
+        lbl.Parent = sg
+    end)
+    warn("[ZERO HUB] " .. tostring(msg))
+end
+
+-- ============================================================
+-- BODY — pcall protege tudo
+-- ============================================================
+local ok, err = pcall(function()
 
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
@@ -16,11 +49,34 @@ local LocalPlayer       = Players.LocalPlayer
 local Camera            = Workspace.CurrentCamera
 
 -- ============================================================
+-- HTTP getter robusto
+-- ============================================================
+local function httpGet(url)
+    if game and game.HttpGet then
+        local ok1, res = pcall(game.HttpGet, game, url)
+        if ok1 and type(res) == "string" and #res > 0 then return res end
+    end
+    if syn and syn.request then
+        local ok2, res = pcall(syn.request, { Url = url, Method = "GET" })
+        if ok2 and res and res.Body then return res.Body end
+    end
+    if request then
+        local ok3, res = pcall(request, { Url = url, Method = "GET" })
+        if ok3 and res and res.Body then return res.Body end
+    end
+    if http_request then
+        local ok4, res = pcall(http_request, { Url = url, Method = "GET" })
+        if ok4 and res and res.Body then return res.Body end
+    end
+    return nil
+end
+
+-- ============================================================
 -- CONFIG
 -- ============================================================
 getgenv().ZeroHub = {
     aimEnabled = false, aimPart = "Head", aimFov = 120, aimSmooth = 0.18,
-    aimKey = Enum.KeyCode.MouseButton2,
+    aimKey = "MouseButton2",
     espBox = false, espChams = false, espName = false,
     espColor = Color3.fromRGB(0, 255, 140), espMaxDist = 800,
     magicEnabled = false, magicPart = "Head", magicFov = 200, magicShowTarget = true,
@@ -54,9 +110,7 @@ local function getAimPart(char, name)
     if name == "Neck" then
         local h, t = char:FindFirstChild("Head"),
                      char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-        if h and t then
-            return { Position = (h.Position + t.Position) * 0.5 }
-        end
+        if h and t then return { Position = (h.Position + t.Position) * 0.5 } end
         return h
     end
     return char:FindFirstChild("Head")
@@ -67,9 +121,6 @@ local function aimPosition(char, name)
     return p and p.Position or nil
 end
 
--- ============================================================
--- ALVO MAIS PRÓXIMO — declarado ANTES do hook (correção #4)
--- ============================================================
 local function getClosestTarget(fov, partName)
     local center = Vector2.new(Camera.ViewportSize.X * 0.5, Camera.ViewportSize.Y * 0.5)
     local best, bestDist = nil, math.huge
@@ -93,7 +144,7 @@ local function getClosestTarget(fov, partName)
 end
 
 -- ============================================================
--- SCANNER — estado + lógica (declarado ANTES das abas)
+-- SCANNER CORE
 -- ============================================================
 local remoteMap = {}
 local scannerGui, scannerList, scannerFilter
@@ -103,13 +154,8 @@ local function buildRemoteEntry(remote, method, args)
     local entry = remoteMap[remote]
     if not entry then
         entry = {
-            remote = remote,
-            name = remote.Name,
-            className = remote.ClassName,
-            path = remote:GetFullName(),
-            methods = {},
-            lastArgs = args,
-            count = 0,
+            remote = remote, name = remote.Name, className = remote.ClassName,
+            path = remote:GetFullName(), methods = {}, lastArgs = args, count = 0,
         }
         remoteMap[remote] = entry
         table.insert(getgenv().ZeroHubRemotes, entry)
@@ -185,9 +231,11 @@ local function refreshScannerUI()
             copyBtn.MouseButton1Click:Connect(function()
                 if setclipboard then
                     setclipboard(entry.path)
-                    if Rayfield and Rayfield.Notify then
-                        Rayfield:Notify({ Title = "Copiado", Content = entry.path, Duration = 3 })
-                    end
+                    pcall(function()
+                        if Rayfield and Rayfield.Notify then
+                            Rayfield:Notify({ Title = "Copiado", Content = entry.path, Duration = 3 })
+                        end
+                    end)
                 end
             end)
         end
@@ -199,10 +247,9 @@ local function buildScannerUI()
     scannerGui.Name = "ZeroScannerUI"
     scannerGui.ResetOnSpawn = false
     scannerGui.IgnoreGuiInset = true
-    -- parent seguro
-    local ok = pcall(function() scannerGui.Parent = game:GetService("CoreGui") end)
-    if not ok then
-        pcall(function() scannerGui.Parent = gethui and gethui() or LocalPlayer:WaitForChild("PlayerGui") end)
+    local okp = pcall(function() scannerGui.Parent = game:GetService("CoreGui") end)
+    if not okp then
+        pcall(function() scannerGui.Parent = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui") end)
     end
 
     local main = Instance.new("Frame")
@@ -288,62 +335,81 @@ local function toggleScannerUI()
     end
 end
 
-scanRemotes() -- roda uma vez já no boot
+scanRemotes()
 
 -- ============================================================
--- RAYFIELD GEN2 — sem pcall engolindo (correção #3)
+-- CARREGA RAYFIELD — URL correta + fallback
 -- ============================================================
 local Rayfield
 do
-    local url = "https://sirius.menu/gen2"
-    local src, httpErr = game:HttpGet(url)
-    if not src or src == "" then
-        error("[ZERO HUB] HttpGet falhou em " .. url .. " -> " .. tostring(httpErr))
+    local candidates = {
+        "https://sirius.menu/rayfield",
+        "https://raw.githubusercontent.com/SiriusSoftwareLtd/Rayfield/main/init.lua",
+    }
+    local lastErr
+    for _, url in ipairs(candidates) do
+        local src = httpGet(url)
+        if src and #src > 0 then
+            local fn, cErr = loadstring(src)
+            if fn then
+                local ok2, res = pcall(fn)
+                if ok2 and type(res) == "table" and res.CreateWindow then
+                    Rayfield = res
+                    break
+                else
+                    lastErr = "[ZERO HUB] Rayfield rodou mas retornou inválido (" .. url .. ") -> " .. tostring(res)
+                end
+            else
+                lastErr = "[ZERO HUB] loadstring falhou em " .. url .. " -> " .. tostring(cErr)
+            end
+        else
+            lastErr = "[ZERO HUB] HttpGet não retornou nada em " .. url
+        end
     end
-    local fn, compileErr = loadstring(src)
-    if not fn then
-        error("[ZERO HUB] loadstring falhou -> " .. tostring(compileErr))
+    if not Rayfield then
+        error(lastErr or "[ZERO HUB] Rayfield não carregou em nenhuma fonte")
     end
-    local ok, res = pcall(fn)
-    if not ok then
-        error("[ZERO HUB] Rayfield quebrou ao rodar -> " .. tostring(res))
-    end
-    if type(res) ~= "table" then
-        error("[ZERO HUB] Rayfield retornou tipo inesperado: " .. type(res))
-    end
-    Rayfield = res
 end
 
--- Notify compatível: tenta :Notify, cai pra Window:Notify se existir
 local function notify(title, content, duration)
-    if Rayfield.Notify then
-        pcall(function()
+    pcall(function()
+        if Rayfield and Rayfield.Notify then
             Rayfield:Notify({ Title = title, Content = content, Duration = duration or 4 })
-        end)
-    end
+        elseif Rayfield and Rayfield.NotifyWindow then
+            Rayfield:NotifyWindow({ Title = title, Content = content, Duration = duration or 4 })
+        end
+    end)
 end
 
 -- ============================================================
--- WINDOW
+-- WINDOW + TABS (CreateTab posicional — correção principal)
 -- ============================================================
 local Window = Rayfield:CreateWindow({
     Name = "ZERO HUB",
     LoadingTitle = "ZERO HUB",
     LoadingSubtitle = "carregando",
-    ConfigurationSaving = { Enabled = false },
+    ConfigurationSaving = { Enabled = false, FolderName = "ZeroHub", FileName = "cfg" },
 })
 
-local AimTab = Window:CreateTab({ Name = "Aimbot", Icon = "crosshair" })
-local EspTab = Window:CreateTab({ Name = "ESP", Icon = "eye" })
-local MagicTab = Window:CreateTab({ Name = "Magic Bullet", Icon = "zap" })
-local ScanTab = Window:CreateTab({ Name = "Scanner", Icon = "radio" })
+local function makeTab(name, icon)
+    local okT, tab = pcall(function() return Window:CreateTab(name, icon) end)
+    if okT and tab then return tab end
+    local okT2, tab2 = pcall(function() return Window:CreateTab({ Name = name, Icon = icon }) end)
+    if okT2 and tab2 then return tab2 end
+    error("[ZERO HUB] CreateTab falhou para '" .. name .. "' -> " .. tostring(tab))
+end
+
+local AimTab   = makeTab("Aimbot",       "crosshair")
+local EspTab   = makeTab("ESP",          "eye")
+local MagicTab = makeTab("Magic Bullet", "zap")
+local ScanTab  = makeTab("Scanner",      "radio")
 
 -- ============================================================
 -- AIMBOT — controles
 -- ============================================================
 AimTab:CreateSection("Camera Aim")
-AimTab:CreateToggle({ Name = "Ativar Aimbot", CurrentValue = false,
-    Flag = "aimEnabled", Callback = function(v) CFG.aimEnabled = v end })
+AimTab:CreateToggle({ Name = "Ativar Aimbot", CurrentValue = false, Flag = "aimEnabled",
+    Callback = function(v) CFG.aimEnabled = v end })
 AimTab:CreateDropdown({ Name = "Parte alvo", Options = { "Head", "Neck", "Chest" },
     CurrentOption = { "Head" }, MultipleOptions = false, Flag = "aimPart",
     Callback = function(o) local v = o[1] or o; CFG.aimPart = tostring(v) end })
@@ -352,9 +418,8 @@ AimTab:CreateSlider({ Name = "FOV (px)", Range = { 40, 600 }, Increment = 5, Suf
 AimTab:CreateSlider({ Name = "Suavidade", Range = { 0.05, 1 }, Increment = 0.01,
     CurrentValue = 0.18, Flag = "aimSmooth", Callback = function(v) CFG.aimSmooth = v end })
 AimTab:CreateKeybind({ Name = "Tecla de mira", CurrentKeybind = "MouseButton2",
-    Flag = "aimKey", Callback = function(k)
-        CFG.aimKey = (k == "MouseButton2" or k == "MouseButton1") and Enum.KeyCode[k] or Enum.KeyCode[k] or Enum.KeyCode.MouseButton2
-    end })
+    HoldToInteract = false, Flag = "aimKey",
+    Callback = function(k) CFG.aimKey = tostring(k) end })
 
 -- ============================================================
 -- ESP — controles
@@ -391,7 +456,7 @@ MagicTab:CreateToggle({ Name = "Mostrar alvo atual", CurrentValue = true, Flag =
     Callback = function(v) CFG.magicShowTarget = v end })
 
 -- ============================================================
--- SCANNER — controles (referências já existem agora — correção #1)
+-- SCANNER — controles
 -- ============================================================
 ScanTab:CreateSection("Remote Events / Functions")
 ScanTab:CreateToggle({ Name = "Capturar chamadas em tempo real", CurrentValue = false,
@@ -407,7 +472,7 @@ ScanTab:CreateButton({ Name = "Abrir lista de remotes", Callback = function()
 end })
 
 -- ============================================================
--- MAGIC BULLET — reescrita de vetor
+-- MAGIC BULLET — reescrita de direção
 -- ============================================================
 local function rewriteDir(args, originHint)
     local target = getClosestTarget(CFG.magicFov, CFG.magicPart)
@@ -432,18 +497,15 @@ local function rewriteDir(args, originHint)
 end
 
 -- ============================================================
--- HOOK __namecall — scanner + magic bullet
+-- HOOK __namecall
 -- ============================================================
 local oldNamecall
 
 local function onNamecall(self, ...)
     local method = getnamecallmethod()
-    if checkcaller() then
-        return oldNamecall(self, ...)
-    end
+    if checkcaller() then return oldNamecall(self, ...) end
     local args = { ... }
 
-    -- scanner (saída)
     if CFG.scannerEnabled and (method == "FireServer" or method == "InvokeServer") then
         if self:IsA("RemoteEvent") or self:IsA("RemoteFunction") or self:IsA("UnreliableRemoteEvent") then
             buildRemoteEntry(self, method, args)
@@ -454,14 +516,12 @@ local function onNamecall(self, ...)
         end
     end
 
-    -- magic bullet: remote de arma
     if CFG.magicEnabled and method == "FireServer" and typeof(self) == "Instance"
         and (self:IsA("RemoteEvent") or self:IsA("UnreliableRemoteEvent")) then
         args = rewriteDir(args, nil)
         return oldNamecall(self, table.unpack(args))
     end
 
-    -- magic bullet: Raycast (API moderna)
     if CFG.magicEnabled and method == "Raycast" then
         local origin, dir = args[1], args[2]
         if typeof(origin) == "Vector3" and typeof(dir) == "Vector3" then
@@ -470,16 +530,13 @@ local function onNamecall(self, ...)
                 local pos = aimPosition(target.Character, CFG.magicPart)
                 if pos then
                     local nd = pos - origin
-                    if nd.Magnitude > 1e-3 then
-                        args[2] = nd.Unit * dir.Magnitude
-                    end
+                    if nd.Magnitude > 1e-3 then args[2] = nd.Unit * dir.Magnitude end
                 end
             end
         end
         return oldNamecall(self, table.unpack(args))
     end
 
-    -- magic bullet: FindPartOnRayWithIgnoreList (legado, mantido)
     if CFG.magicEnabled and method == "FindPartOnRayWithIgnoreList" then
         local ray = args[1]
         if typeof(ray) == "Ray" then
@@ -501,10 +558,10 @@ local function onNamecall(self, ...)
 end
 
 do
-    local ok, old = pcall(function()
+    local okh, old = pcall(function()
         return hookmetamethod(game, "__namecall", newcclosure(onNamecall))
     end)
-    if ok and old then
+    if okh and old then
         oldNamecall = old
     else
         local mt = getrawmetatable(game)
@@ -525,12 +582,12 @@ end
 local aiming = false
 UserInputService.InputBegan:Connect(function(input, gpe)
     if gpe then return end
-    if input.KeyCode == CFG.aimKey or input.UserInputType == CFG.aimKey then
+    if input.KeyCode.Name == CFG.aimKey or input.UserInputType.Name == CFG.aimKey then
         aiming = true
     end
 end)
 UserInputService.InputEnded:Connect(function(input)
-    if input.KeyCode == CFG.aimKey or input.UserInputType == CFG.aimKey then
+    if input.KeyCode.Name == CFG.aimKey or input.UserInputType.Name == CFG.aimKey then
         aiming = false
     end
 end)
@@ -545,19 +602,17 @@ RunService.RenderStepped:Connect(function()
 end)
 
 -- ============================================================
--- ESP — container seguro (correção #2)
+-- ESP
 -- ============================================================
 local espFolder = Instance.new("Folder")
 espFolder.Name = "ZeroESP"
 do
-    local ok = pcall(function() espFolder.Parent = game:GetService("CoreGui") end)
-    if not ok then
-        local parented = pcall(function()
+    local okf = pcall(function() espFolder.Parent = game:GetService("CoreGui") end)
+    if not okf then
+        local okf2 = pcall(function()
             espFolder.Parent = (gethui and gethui()) or LocalPlayer:WaitForChild("PlayerGui")
         end)
-        if not parented then
-            espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui")
-        end
+        if not okf2 then espFolder.Parent = LocalPlayer:WaitForChild("PlayerGui") end
     end
 end
 
@@ -581,7 +636,6 @@ local function createESP(plr)
     box.Visible = false
     box.Parent = espFolder
     box.ZIndex = 10
-
     local stroke = Instance.new("UIStroke")
     stroke.Color = CFG.espColor
     stroke.Thickness = 1.5
@@ -707,7 +761,7 @@ end
 RunService.RenderStepped:Connect(updateESP)
 
 -- ============================================================
--- INDICADOR DE ALVO DO MAGIC BULLET
+-- INDICADOR MAGIC BULLET
 -- ============================================================
 local targetIndicator = Instance.new("BillboardGui")
 targetIndicator.Name = "ZeroMagicTarget"
@@ -738,4 +792,10 @@ RunService.RenderStepped:Connect(function()
     end
 end)
 
-notify("ZERO HUB v2 carregado", "Aimbot · ESP · Magic Bullet · Scanner", 5)
+notify("ZERO HUB v3 carregado", "Aimbot · ESP · Magic Bullet · Scanner", 5)
+
+end) -- fim do pcall
+
+if not ok then
+    showErrorOverlay(err)
+end
