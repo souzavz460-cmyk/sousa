@@ -1,11 +1,15 @@
 --[[
-    ZERO HUB v6  (Luau, executor)
-    Reescrita completa do v5 (corrige: detecção do fire remote que nunca rodava,
-    watchdog com erro por frame, "equipar todas", câmera, FOV, ESP e UI).
+    SOUSA MODS v1  (Luau, executor)
+    Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
+    frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
+    mais alinhamento câmera+personagem, fly híbrido, speed avançado e 2º método de
+    hook pro Silent (hookfunction, sem tocar __namecall).
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
     · Aimbot por câmera: só um toggle no menu (sempre ativo), trava em quem estiver no
-      círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse
+      círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse;
+      alinha o personagem (yaw) com a câmera travada, sem mexer no pitch
+    · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
     · Triggerbot, Silent Aim (Raycast / FindPartOnRay / Mouse.Hit / remote)
       com "Aprender fire remote" (baseline + tiro) em vez de adivinhar
     · ESP: box (cantos/completa), vida, nome, distância, tracer, skeleton, chams
@@ -20,13 +24,13 @@ local genv = (type(getgenv) == "function" and getgenv()) or _G
 
 local function fatal(msg)
     msg = tostring(msg)
-    warn("[ZERO HUB] " .. msg)
+    warn("[Sousa Mods] " .. msg)
     pcall(function()
         local parent
         if type(gethui) == "function" then parent = gethui() end
         if not parent then parent = game:GetService("CoreGui") end
         local sg = Instance.new("ScreenGui")
-        sg.Name = "ZeroHubError"
+        sg.Name = "SousaModsError"
         sg.ResetOnSpawn = false
         sg.IgnoreGuiInset = true
         sg.DisplayOrder = 10000
@@ -42,7 +46,7 @@ local function fatal(msg)
         lbl.TextWrapped = true
         lbl.TextXAlignment = Enum.TextXAlignment.Left
         lbl.TextYAlignment = Enum.TextYAlignment.Top
-        lbl.Text = "[ZERO HUB] Erro ao carregar:\n\n" .. msg
+        lbl.Text = "[Sousa Mods] Erro ao carregar:\n\n" .. msg
         lbl.Parent = sg
         task.delay(40, function() sg:Destroy() end)
     end)
@@ -65,7 +69,8 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "6.0"
+local VERSION = "1.0"
+local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
 local function isFn(f) return type(f) == "function" end
@@ -88,6 +93,8 @@ local Cap = {
     clipboard         = isFn(setclipboard) or isFn(toclipboard),
     fs                = isFn(writefile) and isFn(readfile) and isFn(isfile),
     mouse1click       = isFn(mouse1click),
+    checkcaller       = isFn(checkcaller),
+    hookfunc          = isFn(hookfunction),
 }
 Cap.canHook = Cap.hook or Cap.rawhook
 local wrapC = (Cap.newcclosure and newcclosure) or function(f) return f end
@@ -127,7 +134,7 @@ local function safe(tag, fn, ...)
         local now = os.clock()
         if not errLast[tag] or now - errLast[tag] > 8 then
             errLast[tag] = now
-            warn("[ZERO HUB] erro em " .. tag .. ": " .. tostring(e))
+            warn("[" .. BRAND .. "] erro em " .. tag .. ": " .. tostring(e))
             if Env.notifyError then pcall(Env.notifyError, tag, tostring(e)) end
         end
     end
@@ -145,7 +152,7 @@ local DEFAULTS = {
     -- aimbot (câmera)
     aimEnabled = false, aimPart = "Head", aimPriority = "Crosshair",
     aimFov = 150, aimSpeed = 0.6, aimPredict = 0, aimWallCheck = true, aimSticky = true,
-    aimToolOnly = false, aimShowFov = true, aimMarker = true,
+    aimToolOnly = false, aimShowFov = true, aimMarker = true, aimAlignChar = true,
     -- triggerbot
     trigEnabled = false, trigDelay = 0.05, trigRate = 8, trigMaxDist = 600,
     trigToolOnly = true, trigMethod = "Tool",
@@ -153,7 +160,7 @@ local DEFAULTS = {
     silentEnabled = false, silentPart = "Head", silentFov = 200, silentHitChance = 100,
     silentPredict = 0, silentWallCheck = true, silentShowFov = true, silentMarker = true,
     silentRaycast = true, silentFindPart = true, silentMouse = true, silentRemote = true,
-    silentRemoteFormat = "Auto",
+    silentRemoteFormat = "Auto", silentHookMethod = "Namecall",
     -- esp
     espEnabled = false, espBox = true, espBoxStyle = "Corners", espHealth = true,
     espName = true, espDist = true, espTracer = false, espTracerFrom = "Bottom",
@@ -161,9 +168,10 @@ local DEFAULTS = {
     espVisCheck = false, espColor = Color3.fromRGB(0, 255, 140),
     espVisColor = Color3.fromRGB(255, 80, 80), espMaxDist = 1500, espTextSize = 13,
     -- movimento
-    speedEnabled = false, speedValue = 60,
-    flyEnabled = false, flySpeed = 80, flyStyle = "Camera", flyGyro = true,
-    flyShowButtons = touch, flyKey = "None",
+    speedEnabled = false, speedValue = 60, speedMode = "WalkSpeed", speedRamp = 0,
+    speedSprintKey = "None", speedSprintMult = 1.5,
+    flyEnabled = false, flyMode = "Híbrido", flySpeed = 80, flyStyle = "Camera", flyGyro = true,
+    flyShowButtons = touch, flyKey = "None", flyHybridSpeed = 40, flyHybridHover = true,
     -- scanner
     scannerCapture = false, scannerLog = false,
     -- interface
@@ -245,22 +253,25 @@ local function pathOf(inst)
 end
 
 -- ============================================================
--- Limpeza da v5 (se ainda estiver rodando na mesma sessão)
+-- Limpeza de uma sessão anterior (ZeroHub antigo ou Sousa Mods já carregado)
 -- ============================================================
 do
     pcall(function() RunService:UnbindFromRenderStep("ZeroAimbot") end)
-    local old = genv.ZeroHub
-    if type(old) == "table" then
-        if isFn(old.Unload) then
-            pcall(old.Unload)
-        else
-            old.aimEnabled = false; old.silentEnabled = false; old.flyEnabled = false
-            old.speedEnabled = false; old.espBox = false; old.espChams = false
-            old.espName = false; old.scannerEnabled = false
+    for _, g in ipairs({ "SousaMods", "ZeroHub" }) do
+        local old = genv[g]
+        if type(old) == "table" then
+            if isFn(old.Unload) then
+                pcall(old.Unload)
+            else
+                old.aimEnabled = false; old.silentEnabled = false; old.flyEnabled = false
+                old.speedEnabled = false; old.espBox = false; old.espChams = false
+                old.espName = false; old.scannerEnabled = false
+            end
         end
+        genv[g] = nil
     end
-    genv.ZeroHub = nil
-    local names = { "ZeroHubError", "ZeroScannerUI", "ZeroAimBtn", "ZeroFov", "ZeroFlyUI",
+    local names = { "SousaModsError", "SousaModsUI", "SousaModsOverlay",
+                    "ZeroHubError", "ZeroScannerUI", "ZeroAimBtn", "ZeroFov", "ZeroFlyUI",
                     "ZeroESP", "ZeroHud", "ZeroHubUI", "ZeroHubOverlay", "Rayfield" }
     local parents = {}
     pcall(function() parents[#parents + 1] = game:GetService("CoreGui") end)
@@ -790,9 +801,9 @@ end
 -- ------------------------------------------------------------
 function UI.init()
     local parent = guiParent()
-    UI.overlay = mk("ScreenGui", { Name = "ZeroHubOverlay", ResetOnSpawn = false, IgnoreGuiInset = true,
+    UI.overlay = mk("ScreenGui", { Name = "SousaModsOverlay", ResetOnSpawn = false, IgnoreGuiInset = true,
                                    DisplayOrder = 9990, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, parent)
-    UI.gui = mk("ScreenGui", { Name = "ZeroHubUI", ResetOnSpawn = false, IgnoreGuiInset = true,
+    UI.gui = mk("ScreenGui", { Name = "SousaModsUI", ResetOnSpawn = false, IgnoreGuiInset = true,
                                DisplayOrder = 9999, ZIndexBehavior = Enum.ZIndexBehavior.Sibling }, parent)
     Janitor.add(UI.overlay)
     Janitor.add(UI.gui)
@@ -836,7 +847,7 @@ function UI.init()
     local top = mk("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = C.panel, BorderSizePixel = 0 }, main)
     local title = text(top, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0, 160, 1, 0), RichText = true,
                               Font = Enum.Font.GothamBold, TextSize = 15 })
-    onAccent(function(c) title.Text = '<font color="' .. colorHex(c) .. '">ZERO</font> HUB' end)
+    onAccent(function(c) title.Text = '<font color="' .. colorHex(c) .. '">SOUSA</font> MODS' end)
     text(top, { Position = UDim2.fromOffset(104, 2), Size = UDim2.new(0, 60, 1, 0), Text = "v" .. VERSION,
                 TextColor3 = C.sub, TextSize = 11, Font = Enum.Font.Gotham })
     local close = mk("TextButton", { Size = UDim2.fromOffset(30, 26), Position = UDim2.new(1, -38, 0.5, -13),
@@ -873,7 +884,7 @@ function UI.init()
 
     -- bolha para abrir/fechar (celular)
     local bubble = mk("TextButton", { Name = "Bubble", Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 14, 0.4, 0),
-                                      BackgroundColor3 = C.bg, Text = "Z", Font = Enum.Font.GothamBold, TextSize = 20,
+                                      BackgroundColor3 = C.bg, Text = "S", Font = Enum.Font.GothamBold, TextSize = 20,
                                       AutoButtonColor = false, TextColor3 = C.text }, UI.gui)
     roundFull(bubble)
     local bst = outline(bubble, UI.accent, 2)
@@ -1078,7 +1089,7 @@ end
 -- ============================================================
 -- Aimbot (câmera: sempre ativo quando ligado no menu), FOV, marcadores e Triggerbot
 -- ============================================================
-local Aim = { target = nil, sticky = nil, look = nil }
+local Aim = { target = nil, sticky = nil, look = nil, autoRotateOff = false, savedAutoRotate = true, lastChar = nil }
 local Overlay = {}
 local Trig = { since = nil, last = 0, vim = nil, vimTried = false }
 local LOCK_COLOR = Color3.fromRGB(255, 70, 70)
@@ -1089,16 +1100,53 @@ function Aim.reset()
     Aim.look = nil
 end
 
--- escreve a direção travada na câmera (só a rotação; a posição é a atual). É chamada em 3 pontos do
--- frame (depois da câmera do Roblox, no fim do frame e no RenderStepped), então grudar funciona mesmo
+-- restaura o giro automático do personagem, se esta função o desligou
+function Aim.cleanup()
+    if Aim.autoRotateOff then
+        local char = LocalPlayer.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then pcall(function() hum.AutoRotate = (Aim.savedAutoRotate ~= false) end) end
+    end
+    Aim.autoRotateOff = false
+    Aim.lastChar = nil
+end
+
+-- escreve a direção travada na câmera (só a rotação; a posição é a atual) e, se CFG.aimAlignChar,
+-- gira o personagem (só yaw, nunca pitch) para a mesma direção. É chamada em 3 pontos do frame
+-- (depois da câmera do Roblox, no fim do frame e no RenderStepped), então grudar funciona mesmo
 -- quando o jogo tem câmera própria que reescreve o CFrame todo frame.
 function Aim.apply()
     local look = Aim.look
-    if not look then return end
     local cam = Workspace.CurrentCamera
-    if not cam then return end
-    local p = cam.CFrame.Position
-    cam.CFrame = CFrame.lookAt(p, p + look)
+    if look and cam then
+        local p = cam.CFrame.Position
+        cam.CFrame = CFrame.lookAt(p, p + look)
+    end
+
+    local char = LocalPlayer.Character
+    if char ~= Aim.lastChar then
+        Aim.lastChar = char
+        Aim.autoRotateOff = false -- personagem trocou (respawn): não herdar estado do anterior
+    end
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local shouldAlign = look ~= nil and CFG.aimAlignChar and not CFG.flyEnabled
+                        and hum ~= nil and root ~= nil and hum.Health > 0
+    if shouldAlign then
+        if not Aim.autoRotateOff then
+            Aim.savedAutoRotate = hum.AutoRotate
+            hum.AutoRotate = false
+            Aim.autoRotateOff = true
+        end
+        local flat = Vector3.new(look.X, 0, look.Z)
+        if flat.Magnitude > 0.001 then
+            local pos = root.Position
+            root.CFrame = CFrame.lookAt(pos, pos + flat.Unit)
+        end
+    elseif Aim.autoRotateOff then
+        if hum then pcall(function() hum.AutoRotate = (Aim.savedAutoRotate ~= false) end) end
+        Aim.autoRotateOff = false
+    end
 end
 
 -- passo do aimbot: trava em quem estiver dentro do círculo de FOV (um por vez); se o alvo morrer ou
@@ -1265,7 +1313,7 @@ local Silent = {
     camPos = Vector3.new(0, 0, 0), rootPos = Vector3.new(0, 0, 0),
     rollT = 0, rollOk = true, learnedOnce = false,
 }
-local Hooks = { ncInstalled = false, idxInstalled = false }
+local Hooks = { ncInstalled = false, idxInstalled = false, funcInstalled = false }
 
 local function newStat(remote)
     return { remote = remote, count = 0, posHits = 0, strHits = 0, instHits = 0, strings = {} }
@@ -1512,8 +1560,8 @@ function Hooks.ensureNamecall()
                     end)
                 end
             end
-            if CFG.silentEnabled and CFG.silentRemote and Silent.fireRemote and self == Silent.fireRemote
-               and Silent.apply() then
+            if CFG.silentHookMethod == "Namecall" and CFG.silentEnabled and CFG.silentRemote
+               and Silent.fireRemote and self == Silent.fireRemote and Silent.apply() then
                 local ok, out = pcall(rewriteRemote, args)
                 if ok and out then
                     setNC(method)
@@ -1521,7 +1569,7 @@ function Hooks.ensureNamecall()
                 end
             end
         elseif method == "Raycast" then
-            if CFG.silentEnabled and CFG.silentRaycast and self == Workspace then
+            if CFG.silentHookMethod == "Namecall" and CFG.silentEnabled and CFG.silentRaycast and self == Workspace then
                 local o, d = ...
                 if typeof(o) == "Vector3" and typeof(d) == "Vector3" and Silent.apply() then
                     local nd = Silent.redirect(o, d)
@@ -1533,7 +1581,7 @@ function Hooks.ensureNamecall()
             end
         elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList"
             or method == "FindPartOnRayWithWhitelist" then
-            if CFG.silentEnabled and CFG.silentFindPart and self == Workspace then
+            if CFG.silentHookMethod == "Namecall" and CFG.silentEnabled and CFG.silentFindPart and self == Workspace then
                 local ray = ...
                 if typeof(ray) == "Ray" and Silent.apply() then
                     local nd = Silent.redirect(ray.Origin, ray.Direction)
@@ -1593,14 +1641,88 @@ function Hooks.ensureIndex()
     return Hooks.idxInstalled
 end
 
-function Silent.refreshHooks()
-    if not CFG.silentEnabled and not Scan.capture then return end
-    if not Cap.canHook then
-        UI.notify("Silent / Scanner", "Seu executor não expõe hookmetamethod, getnamecallmethod e checkcaller.", 7, true)
-        return
+-- Método "Função": troca a função FireServer/InvokeServer/Raycast em si (hookfunction), sem tocar
+-- em __namecall e sem chamar setnamecallmethod. Não grava no Scanner (isso continua só pelo __namecall,
+-- ligado à parte quando a captura do Scanner está ativa); só faz o redirecionamento do Silent.
+function Hooks.ensureFunctionHooks()
+    if Hooks.funcInstalled then return true end
+    if not (Cap.hookfunc and Cap.checkcaller) then return false end
+    local ok = pcall(function()
+        local reTmp = Instance.new("RemoteEvent")
+        local rfTmp = Instance.new("RemoteFunction")
+        local origFire = reTmp.FireServer
+        local origInvoke = rfTmp.InvokeServer
+        local origRay = Workspace.Raycast
+
+        local function fireWrap(self, ...)
+            if CFG.silentHookMethod == "Função" and not Env.dead and not checkcaller()
+               and CFG.silentEnabled and CFG.silentRemote and Silent.fireRemote and self == Silent.fireRemote
+               and Silent.apply() then
+                local args = pack(...)
+                local okr, out = pcall(rewriteRemote, args)
+                if okr and out then return origFire(self, unpack(out, 1, out.n)) end
+            end
+            return origFire(self, ...)
+        end
+        local function invokeWrap(self, ...)
+            if CFG.silentHookMethod == "Função" and not Env.dead and not checkcaller()
+               and CFG.silentEnabled and CFG.silentRemote and Silent.fireRemote and self == Silent.fireRemote
+               and Silent.apply() then
+                local args = pack(...)
+                local okr, out = pcall(rewriteRemote, args)
+                if okr and out then return origInvoke(self, unpack(out, 1, out.n)) end
+            end
+            return origInvoke(self, ...)
+        end
+        local function rayWrap(self, origin, dir, params)
+            if CFG.silentHookMethod == "Função" and not Env.dead and not checkcaller()
+               and CFG.silentEnabled and CFG.silentRaycast and self == Workspace
+               and typeof(origin) == "Vector3" and typeof(dir) == "Vector3" and Silent.apply() then
+                local nd = Silent.redirect(origin, dir)
+                if nd then return origRay(self, origin, nd, params) end
+            end
+            return origRay(self, origin, dir, params)
+        end
+        hookfunction(origFire, wrapC(fireWrap))
+        hookfunction(origInvoke, wrapC(invokeWrap))
+        hookfunction(origRay, wrapC(rayWrap))
+        pcall(function() reTmp:Destroy() end)
+        pcall(function() rfTmp:Destroy() end)
+    end)
+    Hooks.funcInstalled = ok and true or false
+    if not Hooks.funcInstalled then
+        UI.notify("Silent (Função)", "Não consegui instalar o hook por função neste executor.", 6, true)
     end
-    Hooks.ensureNamecall()
-    if CFG.silentEnabled and CFG.silentMouse then Hooks.ensureIndex() end
+    return Hooks.funcInstalled
+end
+
+function Silent.refreshHooks()
+    if CFG.scannerCapture then
+        if not Cap.canHook then
+            UI.notify("Scanner", "Seu executor não expõe hookmetamethod, getnamecallmethod e checkcaller.", 7, true)
+        else
+            Hooks.ensureNamecall()
+        end
+    end
+    if not CFG.silentEnabled then return end
+    if CFG.silentHookMethod == "Função" then
+        if not (Cap.hookfunc and Cap.checkcaller) then
+            UI.notify("Silent (Função)", "Seu executor não expõe hookfunction e checkcaller.", 7, true)
+        else
+            Hooks.ensureFunctionHooks()
+        end
+    elseif not Cap.canHook then
+        UI.notify("Silent (Namecall)", "Seu executor não expõe hookmetamethod, getnamecallmethod e checkcaller.", 7, true)
+    else
+        Hooks.ensureNamecall()
+    end
+    if CFG.silentMouse then
+        if not Cap.hook then
+            UI.notify("Silent (Mouse)", "Mouse.Hit/Target precisa de hookmetamethod, que seu executor não expõe.", 6, true)
+        else
+            Hooks.ensureIndex()
+        end
+    end
 end
 
 -- ao ligar o Silent pela primeira vez, ensina o fire remote sozinho
@@ -1910,19 +2032,47 @@ end
 -- ============================================================
 -- Movimento: Speed, Fly com o analógico NATIVO do Roblox, Teleport
 -- ============================================================
-local Move = { origSpeed = setmetatable({}, { __mode = "k" }) }
+local Move = { origSpeed = setmetatable({}, { __mode = "k" }), curSpeed = nil, sprintHeld = false }
 local Fly = {
     bv = nil, bg = nil, hum = nil, controls = nil, loading = false, lastTry = -10,
     up = false, down = false, btnUp = nil, btnDown = nil,
 }
 
-function Move.speedStep()
+-- Speed avançado: modo WalkSpeed (ajusta Humanoid.WalkSpeed, leve) ou Velocity (escreve
+-- AssemblyLinearVelocity.XZ na direção do analógico, ignora o teto de WalkSpeed que alguns
+-- jogos impõem). Rampa opcional de aceleração; tecla de sprint multiplica o alvo.
+function Move.speedStep(dt)
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
     if not hum then return end
-    if CFG.speedEnabled then
+    if not CFG.speedEnabled then
+        if CFG.speedMode == "WalkSpeed" then Move.speedRestore() end
+        Move.curSpeed = nil
+        return
+    end
+    local target = CFG.speedValue
+    if CFG.speedSprintKey ~= "None" and Move.sprintHeld then target = target * CFG.speedSprintMult end
+    if Move.curSpeed == nil then
+        Move.curSpeed = (CFG.speedMode == "WalkSpeed") and hum.WalkSpeed or target
+    end
+    if CFG.speedRamp <= 0 then
+        Move.curSpeed = target
+    else
+        local step = (CFG.speedValue / math.max(CFG.speedRamp, 0.01)) * clamp(dt or (1 / 60), 0.001, 0.25)
+        if Move.curSpeed < target then Move.curSpeed = math.min(target, Move.curSpeed + step)
+        elseif Move.curSpeed > target then Move.curSpeed = math.max(target, Move.curSpeed - step) end
+    end
+    if CFG.speedMode == "WalkSpeed" then
         if Move.origSpeed[hum] == nil then Move.origSpeed[hum] = hum.WalkSpeed end
-        hum.WalkSpeed = CFG.speedValue
+        hum.WalkSpeed = Move.curSpeed
+    elseif root then
+        local md = hum.MoveDirection
+        if md.Magnitude > 0.01 then
+            local v = root.AssemblyLinearVelocity
+            local horiz = md.Unit * Move.curSpeed
+            root.AssemblyLinearVelocity = Vector3.new(horiz.X, v.Y, horiz.Z)
+        end
     end
 end
 
@@ -1936,6 +2086,16 @@ function Move.speedRestore()
             Move.origSpeed[hum] = nil
         end
     end
+end
+
+function Move.bindInputs()
+    Janitor.connect(UserInputService.InputBegan, function(input, gpe)
+        if gpe then return end
+        if inputMatches(input, CFG.speedSprintKey) then Move.sprintHeld = true end
+    end)
+    Janitor.connect(UserInputService.InputEnded, function(input)
+        if inputMatches(input, CFG.speedSprintKey) then Move.sprintHeld = false end
+    end)
 end
 
 -- ------------------------------------------------------------
@@ -2000,14 +2160,14 @@ end
 function Fly.start(hum, root)
     Fly.stop()
     local bv = Instance.new("BodyVelocity")
-    bv.Name = "ZeroFlyBV"
+    bv.Name = "SousaFlyBV"
     bv.MaxForce = Vector3.new(9e9, 9e9, 9e9)
     bv.Velocity = Vector3.new(0, 0, 0)
     bv.Parent = root
     Fly.bv = bv
     if CFG.flyGyro then
         local bg = Instance.new("BodyGyro")
-        bg.Name = "ZeroFlyBG"
+        bg.Name = "SousaFlyBG"
         bg.MaxTorque = Vector3.new(9e9, 9e9, 9e9)
         bg.P = 9e4
         bg.CFrame = root.CFrame
@@ -2018,9 +2178,37 @@ function Fly.start(hum, root)
     Fly.hum = hum
 end
 
+-- Modo Híbrido: o Humanoid continua andando e animando normalmente (sem PlatformStand, sem
+-- BodyVelocity/BodyGyro); só a velocidade vertical é escrita direto, então ▲▼ (ou Espaço/Shift)
+-- sobem e descem sem tirar o controle do analógico nativo sobre X/Z. "Pairar" segura a altura
+-- quando nenhuma tecla vertical está pressionada, em vez de deixar a gravidade cair o personagem.
+function Fly.hybridStep()
+    local char = LocalPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not hum or not root or hum.Health <= 0 then return end
+    local up = Fly.up or UserInputService:IsKeyDown(Enum.KeyCode.Space)
+    local down = Fly.down or UserInputService:IsKeyDown(Enum.KeyCode.LeftShift)
+        or UserInputService:IsKeyDown(Enum.KeyCode.LeftControl)
+    local v = root.AssemblyLinearVelocity
+    if up then
+        root.AssemblyLinearVelocity = Vector3.new(v.X, CFG.flyHybridSpeed, v.Z)
+    elseif down then
+        root.AssemblyLinearVelocity = Vector3.new(v.X, -CFG.flyHybridSpeed, v.Z)
+    elseif CFG.flyHybridHover then
+        root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
+    end
+    -- nem up/down nem hover: não mexe no Y, a gravidade do jogo segue normal
+end
+
 function Fly.step()
     if not CFG.flyEnabled then
         if Fly.bv or Fly.bg then Fly.stop() end
+        return
+    end
+    if CFG.flyMode == "Híbrido" then
+        if Fly.bv or Fly.bg then Fly.stop() end
+        Fly.hybridStep()
         return
     end
     Fly.ensureControls()
@@ -2244,7 +2432,7 @@ end
 -- Config (salvar/carregar), HUD, loops principais e Unload
 -- ============================================================
 local Config = {}
-local FILE = "ZeroHub_v6.json"
+local FILE = "SousaMods.json"
 
 local function encodeValue(v)
     if typeof(v) == "Color3" then return { __c3 = { v.R, v.G, v.B } } end
@@ -2351,7 +2539,7 @@ function Hud.update(dt)
     if CFG.espEnabled then on("ESP") end
     if CFG.flyEnabled then on("FLY") end
     if CFG.speedEnabled then on("SPEED") end
-    local line = (#parts > 0) and table.concat(parts, "  ") or "ZERO HUB"
+    local line = (#parts > 0) and table.concat(parts, "  ") or "SOUSA MODS"
     local tgt = Aim.target or Silent.target
     if tgt then
         line = line .. '  |  <font color="#ff5a5a">' .. richSafe(tgt.player.DisplayName) .. '</font>'
@@ -2363,19 +2551,19 @@ end
 -- Loops principais
 -- ------------------------------------------------------------
 local function startLoops()
-    pcall(function() RunService:UnbindFromRenderStep("ZeroHubAim") end)
-    pcall(function() RunService:UnbindFromRenderStep("ZeroHubSilent") end)
-    pcall(function() RunService:UnbindFromRenderStep("ZeroHubAimLast") end)
-    RunService:BindToRenderStep("ZeroHubAim", Enum.RenderPriority.Camera.Value + 1,
+    pcall(function() RunService:UnbindFromRenderStep("SousaAim") end)
+    pcall(function() RunService:UnbindFromRenderStep("SousaSilent") end)
+    pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
+    RunService:BindToRenderStep("SousaAim", Enum.RenderPriority.Camera.Value + 1,
         function(dt) safe("aim", Aim.step, dt) end)
-    RunService:BindToRenderStep("ZeroHubSilent", Enum.RenderPriority.Camera.Value + 2,
+    RunService:BindToRenderStep("SousaSilent", Enum.RenderPriority.Camera.Value + 2,
         function() safe("silent", Silent.step) end)
-    RunService:BindToRenderStep("ZeroHubAimLast", Enum.RenderPriority.Last.Value + 1,
+    RunService:BindToRenderStep("SousaAimLast", Enum.RenderPriority.Last.Value + 1,
         function() safe("aim-apply", Aim.apply) end)
     Janitor.add(function()
-        pcall(function() RunService:UnbindFromRenderStep("ZeroHubAimLast") end)
-        pcall(function() RunService:UnbindFromRenderStep("ZeroHubAim") end)
-        pcall(function() RunService:UnbindFromRenderStep("ZeroHubSilent") end)
+        pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
+        pcall(function() RunService:UnbindFromRenderStep("SousaAim") end)
+        pcall(function() RunService:UnbindFromRenderStep("SousaSilent") end)
     end)
     Janitor.connect(RunService.RenderStepped, function(dt)
         safe("overlay", Overlay.update)
@@ -2386,7 +2574,7 @@ local function startLoops()
         safe("aim-apply2", Aim.apply)
     end)
     Janitor.connect(RunService.Heartbeat, function(dt)
-        safe("speed", Move.speedStep)
+        safe("speed", Move.speedStep, dt)
         safe("hud", Hud.update, dt)
     end)
     Janitor.connect(Players.PlayerRemoving, function(p) ESP.remove(p) end)
@@ -2403,10 +2591,11 @@ local function unload()
     Silent.target = nil
     pcall(Fly.stop)
     pcall(Move.speedRestore)
+    pcall(Aim.cleanup)
     pcall(ESP.clear)
     Janitor.clean()
-    if type(genv.ZeroHub) == "table" and genv.ZeroHub.Unload == unload then genv.ZeroHub = nil end
-    warn("[ZERO HUB] descarregado.")
+    if type(genv.SousaMods) == "table" and genv.SousaMods.Unload == unload then genv.SousaMods = nil end
+    warn("[Sousa Mods] descarregado.")
 end
 
 -- ============================================================
@@ -2468,6 +2657,7 @@ local function buildTabs()
     a:Toggle({ name = "Checar parede (só alvos visíveis)", flag = "aimWallCheck" })
     a:Toggle({ name = "Travar no alvo (sticky)", flag = "aimSticky" })
     a:Toggle({ name = "Só mirar com Tool equipada", flag = "aimToolOnly" })
+    a:Toggle({ name = "Girar o corpo junto com a câmera", flag = "aimAlignChar" })
     a:Section("Visual")
     a:Toggle({ name = "Mostrar círculo de FOV", flag = "aimShowFov" })
     a:Toggle({ name = "Marcador no alvo", flag = "aimMarker" })
@@ -2499,6 +2689,9 @@ local function buildTabs()
     s:Toggle({ name = "Checar parede", flag = "silentWallCheck" })
     s:Toggle({ name = "Mostrar círculo de FOV", flag = "silentShowFov" })
     s:Toggle({ name = "Marcador no alvo", flag = "silentMarker" })
+    s:Dropdown({ name = "Método do hook", flag = "silentHookMethod", options = { "Namecall", "Função" },
+                callback = function() Silent.refreshHooks() end })
+    s:Label("Namecall intercepta __namecall (também usado pelo Scanner). Função troca direto a FireServer/Raycast (hookfunction) e nunca toca __namecall; precisa de um executor com hookfunction.")
     s:Section("Métodos (ligue só o que o jogo usa)")
     s:Toggle({ name = "Raycast (workspace:Raycast)", flag = "silentRaycast" })
     s:Toggle({ name = "FindPartOnRay (jogos antigos)", flag = "silentFindPart" })
@@ -2549,15 +2742,25 @@ local function buildTabs()
     m:Toggle({ name = "Ativar Fly", flag = "flyEnabled", callback = function(v)
         if v then Fly.ensureControls() else Fly.stop() end
     end })
-    m:Slider({ name = "Velocidade do Fly", flag = "flySpeed", min = 10, max = 300, step = 5 })
-    m:Dropdown({ name = "Direção do voo", flag = "flyStyle", options = { "Camera", "Horizontal" } })
-    m:Toggle({ name = "Alinhar personagem com a câmera", flag = "flyGyro" })
+    m:Dropdown({ name = "Modo do Fly", flag = "flyMode", options = { "Híbrido", "Livre" } })
     m:Toggle({ name = "Botões ▲ ▼ na tela", flag = "flyShowButtons" })
     m:Keybind({ name = "Tecla do Fly (PC)", flag = "flyKey" })
-    m:Label("A direção vem do analógico original do Roblox (o mesmo que anda o personagem). ▲ / ▼ (ou Espaço / Shift no PC) sobem e descem. No modo Camera, olhar pra cima e ir pra frente também sobe.")
+    m:Label("Híbrido: o personagem anda e anima normal; ▲ / ▼ (ou Espaço / Shift no PC) só sobem e descem. Pairar segura a altura quando nenhuma das duas está pressionada.")
+    m:Slider({ name = "Velocidade vertical (Híbrido)", flag = "flyHybridSpeed", min = 5, max = 150, step = 5 })
+    m:Toggle({ name = "Pairar sem cair (Híbrido)", flag = "flyHybridHover" })
+    m:Label("Livre: voo completo controlado pela câmera, nas opções abaixo.")
+    m:Slider({ name = "Velocidade do Fly (Livre)", flag = "flySpeed", min = 10, max = 300, step = 5 })
+    m:Dropdown({ name = "Direção do voo (Livre)", flag = "flyStyle", options = { "Camera", "Horizontal" } })
+    m:Toggle({ name = "Alinhar personagem com a câmera (Livre)", flag = "flyGyro" })
     m:Section("Velocidade")
     m:Toggle({ name = "Ativar Speed", flag = "speedEnabled", callback = function(v) if not v then Move.speedRestore() end end })
-    m:Slider({ name = "WalkSpeed", flag = "speedValue", min = 16, max = 250, step = 1 })
+    m:Dropdown({ name = "Modo da velocidade", flag = "speedMode", callback = function() Move.curSpeed = nil end,
+                options = { "WalkSpeed", "Velocity" } })
+    m:Slider({ name = "Velocidade alvo", flag = "speedValue", min = 16, max = 250, step = 1 })
+    m:Slider({ name = "Rampa de aceleração", flag = "speedRamp", min = 0, max = 3, step = 0.1, suffix = " s" })
+    m:Keybind({ name = "Tecla de corrida (sprint)", flag = "speedSprintKey" })
+    m:Slider({ name = "Multiplicador da corrida", flag = "speedSprintMult", min = 1, max = 3, step = 0.1, suffix = "x" })
+    m:Label("WalkSpeed é mais leve e respeita animações; Velocity escreve a velocidade direto e ignora tetos de WalkSpeed que alguns jogos impõem. Rampa 0 = instantâneo.")
     m:Section("Teleport")
     m:Button({ name = "Teleportar atrás do inimigo mais próximo", callback = Move.tpNearest })
 
@@ -2637,8 +2840,8 @@ local function buildTabs()
     cf:Button({ name = "Carregar config", callback = Config.load })
     cf:Button({ name = "Restaurar padrões", callback = Config.reset })
     cf:Section("Script")
-    cf:Button({ name = "Descarregar ZERO HUB", danger = true, callback = function() unload() end })
-    cf:Label("Dica: a bolha Z abre e fecha o menu. Arraste a barra de cima para mover a janela.")
+    cf:Button({ name = "Descarregar Sousa Mods", danger = true, callback = function() unload() end })
+    cf:Label("Dica: a bolha S abre e fecha o menu. Arraste a barra de cima para mover a janela.")
 end
 
 -- ===================== INICIALIZAÇÃO =====================
@@ -2649,11 +2852,12 @@ end
 Overlay.build()
 Fly.buildButtons()
 Fly.bindInputs()
+Move.bindInputs()
 buildTabs()
 startLoops()
 Fly.ensureControls()
-genv.ZeroHub = { Unload = unload, Config = CFG, Version = VERSION }
-UI.notify("ZERO HUB v" .. VERSION, "Carregado. Toque na bolha Z para abrir ou fechar o menu.", 5, true)
+genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
+UI.notify("Sousa Mods v" .. VERSION, "Carregado. Toque na bolha S para abrir ou fechar o menu.", 5, true)
 
 end
 
