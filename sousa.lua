@@ -144,7 +144,7 @@ local DEFAULTS = {
     fovCenter = "Screen",
     -- aimbot (câmera)
     aimEnabled = false, aimPart = "Head", aimPriority = "Crosshair",
-    aimFov = 150, aimSpeed = 0.35, aimPredict = 0, aimWallCheck = true, aimSticky = true,
+    aimFov = 150, aimSpeed = 0.6, aimPredict = 0, aimWallCheck = true, aimSticky = true,
     aimToolOnly = false, aimShowFov = true, aimMarker = true,
     -- triggerbot
     trigEnabled = false, trigDelay = 0.05, trigRate = 8, trigMaxDist = 600,
@@ -1078,7 +1078,7 @@ end
 -- ============================================================
 -- Aimbot (câmera: sempre ativo quando ligado no menu), FOV, marcadores e Triggerbot
 -- ============================================================
-local Aim = { target = nil, sticky = nil }
+local Aim = { target = nil, sticky = nil, look = nil }
 local Overlay = {}
 local Trig = { since = nil, last = 0, vim = nil, vimTried = false }
 local LOCK_COLOR = Color3.fromRGB(255, 70, 70)
@@ -1086,23 +1086,30 @@ local LOCK_COLOR = Color3.fromRGB(255, 70, 70)
 function Aim.reset()
     Aim.target = nil
     Aim.sticky = nil
+    Aim.look = nil
+end
+
+-- escreve a direção travada na câmera (só a rotação; a posição é a atual). É chamada em 3 pontos do
+-- frame (depois da câmera do Roblox, no fim do frame e no RenderStepped), então grudar funciona mesmo
+-- quando o jogo tem câmera própria que reescreve o CFrame todo frame.
+function Aim.apply()
+    local look = Aim.look
+    if not look then return end
+    local cam = Workspace.CurrentCamera
+    if not cam then return end
+    local p = cam.CFrame.Position
+    cam.CFrame = CFrame.lookAt(p, p + look)
 end
 
 -- passo do aimbot: trava em quem estiver dentro do círculo de FOV (um por vez); se o alvo morrer ou
 -- sair do círculo, passa pro próximo. Roda logo depois do script de câmera do Roblox (nunca mexe em CameraType)
 function Aim.step(dt)
-    if not CFG.aimEnabled then
-        Aim.target = nil
-        Aim.sticky = nil
+    if not CFG.aimEnabled or (CFG.aimToolOnly and not equippedTool()) then
+        Aim.reset()
         return
     end
     local cam = Workspace.CurrentCamera
     if not cam then return end
-    if CFG.aimToolOnly and not equippedTool() then
-        Aim.target = nil
-        Aim.sticky = nil
-        return
-    end
     local t = Targeting.pick({
         part = CFG.aimPart, fov = CFG.aimFov, center = CFG.fovCenter, wall = CFG.aimWallCheck,
         predict = CFG.aimPredict, sticky = CFG.aimSticky and Aim.sticky or nil,
@@ -1110,12 +1117,21 @@ function Aim.step(dt)
     })
     Aim.target = t
     Aim.sticky = t and t.player or nil
-    if not t then return end
+    if not t then
+        Aim.look = nil
+        return
+    end
     local cf = cam.CFrame
-    local goal = CFrame.lookAt(cf.Position, t.pos)
+    local desired = t.pos - cf.Position
+    if desired.Magnitude < 0.01 then return end
+    desired = desired.Unit
+    if not Aim.look then Aim.look = cf.LookVector end
     local s = clamp(CFG.aimSpeed, 0.01, 1)
     local alpha = 1 - (1 - s) ^ (clamp(dt, 0.001, 0.1) * 60)
-    cam.CFrame = cf:Lerp(goal, alpha)
+    local nl = Aim.look:Lerp(desired, alpha)
+    if nl.Magnitude < 0.001 then nl = desired end
+    Aim.look = nl.Unit
+    Aim.apply()
 end
 
 -- ------------------------------------------------------------
@@ -2349,11 +2365,15 @@ end
 local function startLoops()
     pcall(function() RunService:UnbindFromRenderStep("ZeroHubAim") end)
     pcall(function() RunService:UnbindFromRenderStep("ZeroHubSilent") end)
+    pcall(function() RunService:UnbindFromRenderStep("ZeroHubAimLast") end)
     RunService:BindToRenderStep("ZeroHubAim", Enum.RenderPriority.Camera.Value + 1,
         function(dt) safe("aim", Aim.step, dt) end)
     RunService:BindToRenderStep("ZeroHubSilent", Enum.RenderPriority.Camera.Value + 2,
         function() safe("silent", Silent.step) end)
+    RunService:BindToRenderStep("ZeroHubAimLast", Enum.RenderPriority.Last.Value + 1,
+        function() safe("aim-apply", Aim.apply) end)
     Janitor.add(function()
+        pcall(function() RunService:UnbindFromRenderStep("ZeroHubAimLast") end)
         pcall(function() RunService:UnbindFromRenderStep("ZeroHubAim") end)
         pcall(function() RunService:UnbindFromRenderStep("ZeroHubSilent") end)
     end)
@@ -2363,6 +2383,7 @@ local function startLoops()
         safe("fly", Fly.step, dt)
         safe("trigger", Trig.step)
         safe("flybuttons", Fly.updateButtons)
+        safe("aim-apply2", Aim.apply)
     end)
     Janitor.connect(RunService.Heartbeat, function(dt)
         safe("speed", Move.speedStep)
@@ -2437,12 +2458,12 @@ local function buildTabs()
     -- ===================== AIMBOT =====================
     local a = UI.newTab("Aimbot")
     a:Section("Mira por câmera")
-    a:Label("Ligado = a câmera trava em quem estiver dentro do círculo de FOV (um por vez). Se o alvo morrer ou sair do círculo, passa pro próximo que estiver dentro.")
+    a:Label("Ligado = a câmera trava em quem estiver dentro do círculo de FOV (um por vez). Se o alvo morrer ou sair do círculo, passa pro próximo que estiver dentro. A trava reescreve a rotação da câmera todo frame, então funciona mesmo com câmera própria do jogo.")
     a:Toggle({ name = "Ativar Aimbot", flag = "aimEnabled", callback = function(v) if not v then Aim.reset() end end })
     a:Dropdown({ name = "Parte do corpo", flag = "aimPart", options = { "Head", "Neck", "Chest", "Root", "Closest" } })
     a:Dropdown({ name = "Prioridade do alvo", flag = "aimPriority", options = { "Crosshair", "Distance", "Health" } })
     a:Slider({ name = "FOV", flag = "aimFov", min = 20, max = 600, step = 5, suffix = " px" })
-    a:Slider({ name = "Velocidade da mira", flag = "aimSpeed", min = 0.02, max = 1, step = 0.01 })
+    a:Slider({ name = "Força da trava (1 = instantânea)", flag = "aimSpeed", min = 0.02, max = 1, step = 0.01 })
     a:Slider({ name = "Predição de movimento", flag = "aimPredict", min = 0, max = 0.4, step = 0.01, suffix = " s" })
     a:Toggle({ name = "Checar parede (só alvos visíveis)", flag = "aimWallCheck" })
     a:Toggle({ name = "Travar no alvo (sticky)", flag = "aimSticky" })
