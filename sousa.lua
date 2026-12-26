@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.11  (Luau, executor)
+    SOUSA MODS v1.12  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
     Correções: fallback de rigs, isolamento por jogador, alcance ilimitado e busca
     de visibilidade sem limite fixo de seis candidatos.
@@ -18,34 +18,112 @@
 
 local genv = (type(getgenv) == "function" and getgenv()) or _G
 
+local Boot = { gui = nil, label = nil }
+
+local function guiCandidates()
+    local out, seen = {}, {}
+    local function add(parent)
+        if parent and not seen[parent] then
+            seen[parent] = true
+            out[#out + 1] = parent
+        end
+    end
+    pcall(function()
+        if type(gethui) == "function" then add(gethui()) end
+    end)
+    pcall(function()
+        local players = game:GetService("Players")
+        local lp = players.LocalPlayer
+        if lp then add(lp:FindFirstChildOfClass("PlayerGui") or lp:WaitForChild("PlayerGui", 5)) end
+    end)
+    pcall(function() add(game:GetService("CoreGui")) end)
+    return out
+end
+
+local function bootStatus(message, isError)
+    local ok = pcall(function()
+        if not Boot.gui or not Boot.gui.Parent then
+            for _, parent in ipairs(guiCandidates()) do
+                local success, gui = pcall(function()
+                    local g = Instance.new("ScreenGui")
+                    g.Name = "SousaModsBootStatus"
+                    g.ResetOnSpawn = false
+                    g.IgnoreGuiInset = true
+                    g.DisplayOrder = 10001
+                    g.Parent = parent
+                    return g
+                end)
+                if success and gui then
+                    Boot.gui = gui
+                    local panel = Instance.new("Frame")
+                    panel.Name = "Status"
+                    panel.AnchorPoint = Vector2.new(0.5, 0)
+                    panel.Position = UDim2.new(0.5, 0, 0, 8)
+                    panel.Size = UDim2.fromOffset(340, 42)
+                    panel.BackgroundColor3 = Color3.fromRGB(18, 20, 27)
+                    panel.BorderSizePixel = 0
+                    panel.Parent = gui
+                    local corner = Instance.new("UICorner")
+                    corner.CornerRadius = UDim.new(0, 8)
+                    corner.Parent = panel
+                    local label = Instance.new("TextLabel")
+                    label.Name = "Message"
+                    label.BackgroundTransparency = 1
+                    label.Position = UDim2.fromOffset(10, 4)
+                    label.Size = UDim2.new(1, -20, 1, -8)
+                    label.Font = Enum.Font.Code
+                    label.TextSize = 12
+                    label.TextWrapped = true
+                    label.TextColor3 = Color3.fromRGB(120, 255, 180)
+                    label.Text = tostring(message)
+                    label.Parent = panel
+                    Boot.label = label
+                    break
+                end
+            end
+        end
+        if Boot.label and Boot.label.Parent then
+            Boot.label.Text = tostring(message)
+            Boot.label.TextColor3 = isError and Color3.fromRGB(255, 125, 125) or Color3.fromRGB(120, 255, 180)
+        end
+    end)
+    return ok and Boot.gui ~= nil
+end
+
 local function fatal(msg)
     msg = tostring(msg)
-    warn("[Sousa Mods] " .. msg)
-    pcall(function()
-        local parent
-        if type(gethui) == "function" then parent = gethui() end
-        if not parent then parent = game:GetService("CoreGui") end
-        local sg = Instance.new("ScreenGui")
-        sg.Name = "SousaModsError"
-        sg.ResetOnSpawn = false
-        sg.IgnoreGuiInset = true
-        sg.DisplayOrder = 10000
-        sg.Parent = parent
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -40, 0, 260)
-        lbl.Position = UDim2.new(0, 20, 0, 20)
-        lbl.BackgroundColor3 = Color3.fromRGB(40, 0, 0)
-        lbl.BorderSizePixel = 0
-        lbl.TextColor3 = Color3.fromRGB(255, 130, 130)
-        lbl.TextSize = 13
-        lbl.Font = Enum.Font.Code
-        lbl.TextWrapped = true
-        lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.TextYAlignment = Enum.TextYAlignment.Top
-        lbl.Text = "[Sousa Mods] Erro ao carregar:\n\n" .. msg
-        lbl.Parent = sg
-        task.delay(40, function() sg:Destroy() end)
-    end)
+    warn("[Sousa Mods] ERRO AO CARREGAR: " .. msg)
+    bootStatus("SOUSA MODS - ERRO AO CARREGAR\n" .. string.sub(msg, 1, 700), true)
+    for _, parent in ipairs(guiCandidates()) do
+        local ok = pcall(function()
+            local sg = Instance.new("ScreenGui")
+            sg.Name = "SousaModsError"
+            sg.ResetOnSpawn = false
+            sg.IgnoreGuiInset = true
+            sg.DisplayOrder = 10000
+            sg.Parent = parent
+            local panel = Instance.new("Frame")
+            panel.Size = UDim2.new(1, -30, 0, 220)
+            panel.Position = UDim2.fromOffset(15, 15)
+            panel.BackgroundColor3 = Color3.fromRGB(40, 0, 0)
+            panel.BorderSizePixel = 0
+            panel.Parent = sg
+            local lbl = Instance.new("TextLabel")
+            lbl.Size = UDim2.new(1, -20, 1, -20)
+            lbl.Position = UDim2.fromOffset(10, 10)
+            lbl.BackgroundTransparency = 1
+            lbl.TextColor3 = Color3.fromRGB(255, 150, 150)
+            lbl.TextSize = 12
+            lbl.Font = Enum.Font.Code
+            lbl.TextWrapped = true
+            lbl.TextXAlignment = Enum.TextXAlignment.Left
+            lbl.TextYAlignment = Enum.TextYAlignment.Top
+            lbl.Text = "[Sousa Mods] Erro ao carregar:\n\n" .. string.sub(msg, 1, 1600)
+            lbl.Parent = panel
+            task.delay(45, function() pcall(function() sg:Destroy() end) end)
+        end)
+        if ok then return end
+    end
 end
 
 local function main()
@@ -65,7 +143,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.11"
+local VERSION = "1.12"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -399,18 +477,20 @@ function UI.setAccent(c)
 end
 
 local function guiParent()
-    if Cap.gethui then
-        local ok, h = pcall(gethui)
-        if ok and h then return h end
+    for _, parent in ipairs(guiCandidates()) do
+        local probe
+        local ok = pcall(function()
+            probe = Instance.new("ScreenGui")
+            probe.Name = "SousaModsParentProbe"
+            probe.Parent = parent
+        end)
+        if ok and probe and probe.Parent then
+            pcall(function() probe:Destroy() end)
+            return parent
+        end
+        pcall(function() if probe then probe:Destroy() end end)
     end
-    local ok, cg = pcall(function() return game:GetService("CoreGui") end)
-    if ok and cg then
-        local probe = Instance.new("Folder")
-        local okp = pcall(function() probe.Parent = cg end)
-        pcall(function() probe:Destroy() end)
-        if okp then return cg end
-    end
-    return LocalPlayer:WaitForChild("PlayerGui")
+    error("Não foi possível criar ScreenGui em gethui, PlayerGui ou CoreGui. Confira as permissões do executor.")
 end
 
 -- arrastar: um único arrasto ativo por vez (janela, bolha, botões, sliders)
@@ -2942,27 +3022,31 @@ local function buildTabs()
 end
 
 -- ===================== INICIALIZAÇÃO =====================
+bootStatus("SOUSA MODS v1.12 - criando interface...")
 UI.init()
 Env.notifyError = function(tag, e)
     UI.notify("Erro: " .. tag, string.sub(e, 1, 150), 6, true)
 end
+bootStatus("SOUSA MODS v1.12 - interface criada; montando recursos...")
 Overlay.build()
 Fly.buildButtons()
 Fly.bindInputs()
 Move.bindInputs()
+bootStatus("SOUSA MODS v1.12 - montando abas...")
 buildTabs()
+bootStatus("SOUSA MODS v1.12 - conectando atualizações...")
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
-UI.notify("Sousa Mods v" .. VERSION, "ESP e seleção do Silent atualizadas; Aimbot permanece em manutenção.", 5, true)
+UI.notify("Sousa Mods v" .. VERSION, "Interface carregada.", 5, true)
+bootStatus("SOUSA MODS v1.12 - CARREGADO. Menu pronto.")
+task.delay(2, function() pcall(function() if Boot.gui then Boot.gui:Destroy() end end) end)
 
 end
 
+bootStatus("SOUSA MODS v1.12 - iniciando...")
+warn("[Sousa Mods] v1.12: início da execução")
 local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
 if not ok then fatal(err) end
-You’re out of attachments for now. Start a free Plus trial for more, or try again tomorrow after 4:00 AM.
-
-
-
