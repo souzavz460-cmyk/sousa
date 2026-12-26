@@ -1,8 +1,8 @@
 --[[
-    SOUSA MODS v1.4  (Luau, executor)
+    SOUSA MODS v1.5  (Luau, executor)
     Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
     frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
-    mais alinhamento câmera+personagem, fly híbrido, speed avançado e Silent com
+    alinhamento físico câmera+personagem via AlignOrientation, fly híbrido, speed avançado e Silent com
     Namecall como modo padrão, mais alternativa experimental por hookfunction.
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
@@ -1126,6 +1126,9 @@ local Aim = {
     autoRotateOff = false,
     savedAutoRotate = true,
     autoRotateHumanoid = nil,
+    alignRoot = nil,
+    alignAttachment = nil,
+    alignConstraint = nil,
     lastChar = nil,
 }
 local Overlay = {}
@@ -1143,6 +1146,13 @@ function Aim.restoreAutoRotate()
             end
         end)
     end
+    -- Remove o constraint e a attachment criados pelo Aimbot para não deixar
+    -- o personagem preso à orientação antiga ao perder o alvo/desativar a mira.
+    if Aim.alignConstraint then pcall(function() Aim.alignConstraint:Destroy() end) end
+    if Aim.alignAttachment then pcall(function() Aim.alignAttachment:Destroy() end) end
+    Aim.alignConstraint = nil
+    Aim.alignAttachment = nil
+    Aim.alignRoot = nil
     Aim.autoRotateHumanoid = nil
     Aim.autoRotateOff = false
 end
@@ -1187,25 +1197,37 @@ function Aim.alignCharacter()
         Aim.restoreAutoRotate()
         Aim.autoRotateHumanoid = hum
         Aim.savedAutoRotate = hum.AutoRotate
-        Aim.autoRotateOff = true
     end
-
-    -- Reafirma a desativação enquanto a mira estiver ativa para evitar disputa
-    -- com o giro automático do Humanoid.
     pcall(function() hum.AutoRotate = false end)
 
-    -- Aim.look é a direção final suavizada que também será aplicada à câmera.
-    -- Assim, corpo e câmera usam a mesma direção, sem depender de um CFrame antigo.
-    local cameraLook = Aim.look
-    local flat = Vector3.new(cameraLook.X, 0, cameraLook.Z)
+    -- AlignOrientation dirige a montagem física do avatar sem teletransportar
+    -- o HumanoidRootPart a cada frame. Isso evita que a física do personagem
+    -- sobrescreva o CFrame e deixe o corpo apontando para a direção de movimento.
+    if Aim.alignRoot ~= root or not Aim.alignConstraint or not Aim.alignConstraint.Parent then
+        if Aim.alignConstraint then pcall(function() Aim.alignConstraint:Destroy() end) end
+        if Aim.alignAttachment then pcall(function() Aim.alignAttachment:Destroy() end) end
+        local attachment = Instance.new("Attachment")
+        attachment.Name = "SousaAimBodyAttachment"
+        attachment.Parent = root
+        local align = Instance.new("AlignOrientation")
+        align.Name = "SousaAimBodyAlign"
+        align.Mode = Enum.OrientationAlignmentMode.OneAttachment
+        align.Attachment0 = attachment
+        align.RigidityEnabled = true
+        align.Responsiveness = 200
+        align.MaxTorque = 1000000000
+        align.MaxAngularVelocity = 1000000000
+        align.PrimaryAxisOnly = false
+        align.Parent = root
+        Aim.alignRoot = root
+        Aim.alignAttachment = attachment
+        Aim.alignConstraint = align
+    end
+
+    local look = Aim.look
+    local flat = Vector3.new(look.X, 0, look.Z)
     if flat.Magnitude > 0.001 then
-        local pos = root.Position
-        local desiredRoot = CFrame.lookAt(pos, pos + flat.Unit, Vector3.new(0, 1, 0))
-        root.CFrame = desiredRoot
-        -- Remove apenas a rotação física residual; não altera a velocidade linear.
-        pcall(function()
-            root.AssemblyAngularVelocity = Vector3.zero
-        end)
+        Aim.alignConstraint.CFrame = CFrame.lookAt(Vector3.zero, flat.Unit, Vector3.yAxis)
     end
 end
 
@@ -2787,7 +2809,7 @@ local function buildTabs()
     a:Toggle({ name = "Travar no alvo (sticky)", flag = "aimSticky" })
     a:Toggle({ name = "Só mirar com Tool equipada", flag = "aimToolOnly" })
     a:Toggle({ name = "Sincronizar corpo com a câmera", flag = "aimBodyFollow", callback = function(v) if not v then Aim.restoreAutoRotate() end end })
-    a:Label("Ativo: o corpo acompanha a mesma direção horizontal usada pela câmera. O alinhamento é reafirmado no fim do frame e após a física; não força a inclinação vertical do avatar.")
+    a:Label("Alinhamento físico: usa AlignOrientation para manter o corpo na mesma direção horizontal da câmera, sem reposicionar o personagem a cada frame. Não força a inclinação vertical do avatar.")
     a:Section("Visual")
     a:Toggle({ name = "Mostrar círculo de FOV", flag = "aimShowFov" })
     a:Toggle({ name = "Marcador no alvo", flag = "aimMarker" })
@@ -3006,3 +3028,6 @@ local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
 if not ok then fatal(err) end
+
+
+
