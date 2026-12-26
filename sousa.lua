@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1  (Luau, executor)
+    SOUSA MODS v1.1  (Luau, executor)
     Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
     frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
     mais alinhamento câmera+personagem, fly híbrido, speed avançado e 2º método de
@@ -10,12 +10,12 @@
       círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse;
       alinha o personagem (yaw) com a câmera travada, sem mexer no pitch
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
-    · Triggerbot, Silent Aim (Raycast / FindPartOnRay / Mouse.Hit / remote)
-      com "Aprender fire remote" (baseline + tiro) em vez de adivinhar
+    · Triggerbot, Silent Aim (hookfunction: Raycast / Mouse.Hit / remote)
+      com seleção explícita do remote na aba Scanner
     · ESP: box (cantos/completa), vida, nome, distância, tracer, skeleton, chams
     · Fly com o ANALÓGICO NATIVO do Roblox (ControlModule:GetMoveVector)
       + botões ▲▼ (ou Espaço / Shift no PC)
-    · Speed, teleport, tools, scanner de remotes, HUD, config salva, Unload limpo
+    · Speed, teleport, tools, scanner de remotes separado, HUD, config salva, Unload limpo
 
     NÃO foi testado dentro do Roblox (só checagem de sintaxe + simulação local).
 ]]
@@ -69,7 +69,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.0"
+local VERSION = "1.1"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -159,8 +159,8 @@ local DEFAULTS = {
     -- silent aim
     silentEnabled = false, silentPart = "Head", silentFov = 200, silentHitChance = 100,
     silentPredict = 0, silentWallCheck = true, silentShowFov = true, silentMarker = true,
-    silentRaycast = true, silentFindPart = true, silentMouse = true, silentRemote = true,
-    silentRemoteFormat = "Auto", silentHookMethod = "Namecall",
+    silentRaycast = true, silentMouse = true, silentRemote = true,
+    silentRemoteFormat = "Auto", silentHookMethod = "Função",
     -- esp
     espEnabled = false, espBox = true, espBoxStyle = "Corners", espHealth = true,
     espName = true, espDist = true, espTracer = false, espTracerFrom = "Bottom",
@@ -835,8 +835,8 @@ function UI.init()
     -- janela principal
     local cam = Workspace.CurrentCamera
     local vp = (cam and cam.ViewportSize) or Vector2.new(800, 450)
-    local W = clamp(vp.X - 40, 330, 590)
-    local H = clamp(vp.Y - 40, 230, 360)
+    local W = math.max(300, math.min(vp.X - 24, 720))
+    local H = math.max(240, math.min(vp.Y - 24, 520))
     local main = mk("Frame", { Name = "Main", AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
                                Size = UDim2.fromOffset(W, H), BackgroundColor3 = C.bg, BorderSizePixel = 0,
                                ClipsDescendants = true }, UI.gui)
@@ -845,10 +845,10 @@ function UI.init()
     UI.main = main
 
     local top = mk("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = C.panel, BorderSizePixel = 0 }, main)
-    local title = text(top, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0, 160, 1, 0), RichText = true,
+    local title = text(top, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0, 132, 1, 0), RichText = true,
                               Font = Enum.Font.GothamBold, TextSize = 15 })
     onAccent(function(c) title.Text = '<font color="' .. colorHex(c) .. '">SOUSA</font> MODS' end)
-    text(top, { Position = UDim2.fromOffset(104, 2), Size = UDim2.new(0, 60, 1, 0), Text = "v" .. VERSION,
+    text(top, { Position = UDim2.fromOffset(151, 2), Size = UDim2.new(0, 60, 1, 0), Text = "v" .. VERSION,
                 TextColor3 = C.sub, TextSize = 11, Font = Enum.Font.Gotham })
     local close = mk("TextButton", { Size = UDim2.fromOffset(30, 26), Position = UDim2.new(1, -38, 0.5, -13),
                                      BackgroundColor3 = C.card2, BorderSizePixel = 0, Text = "-", TextColor3 = C.text,
@@ -873,14 +873,14 @@ function UI.init()
     end)
 
     local body = mk("Frame", { Position = UDim2.fromOffset(0, 40), Size = UDim2.new(1, 0, 1, -40), BackgroundTransparency = 1 }, main)
-    local side = mk("Frame", { Size = UDim2.new(0, 104, 1, 0), BackgroundColor3 = C.panel, BorderSizePixel = 0 }, body)
+    local side = mk("Frame", { Size = UDim2.new(0, 118, 1, 0), BackgroundColor3 = C.panel, BorderSizePixel = 0 }, body)
     UI.tabList = mk("ScrollingFrame", { Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0,
                                         ScrollBarThickness = 0, CanvasSize = UDim2.new(0, 0, 0, 0),
                                         AutomaticCanvasSize = Enum.AutomaticSize.Y,
                                         ScrollingDirection = Enum.ScrollingDirection.Y }, side)
     padding(UI.tabList, 6, 8, 6, 8)
     vlist(UI.tabList, 4)
-    UI.pageHolder = mk("Frame", { Position = UDim2.fromOffset(104, 0), Size = UDim2.new(1, -104, 1, 0), BackgroundTransparency = 1 }, body)
+    UI.pageHolder = mk("Frame", { Position = UDim2.fromOffset(118, 0), Size = UDim2.new(1, -118, 1, 0), BackgroundTransparency = 1 }, body)
 
     -- bolha para abrir/fechar (celular)
     local bubble = mk("TextButton", { Name = "Bubble", Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 14, 0.4, 0),
@@ -997,7 +997,11 @@ do
     function Targeting.visible(origin, pos, char)
         local now = os.clock()
         local c = visCache[char]
-        if c and now - c.t < 0.08 then return c.v end
+        if c and now - c.t < 0.06
+           and (c.origin - origin).Magnitude < 1
+           and (c.pos - pos).Magnitude < 1 then
+            return c.v
+        end
         local ignore = Targeting.ignoreList()
         local dir = pos - origin
         local result = false
@@ -1014,7 +1018,7 @@ do
                 break
             end
         end
-        visCache[char] = { t = now, v = result }
+        visCache[char] = { t = now, v = result, origin = origin, pos = pos }
         return result
     end
 
@@ -1313,7 +1317,10 @@ local Silent = {
     camPos = Vector3.new(0, 0, 0), rootPos = Vector3.new(0, 0, 0),
     rollT = 0, rollOk = true, learnedOnce = false,
 }
-local Hooks = { ncInstalled = false, idxInstalled = false, funcInstalled = false }
+local Hooks = {
+    ncInstalled = false, idxInstalled = false, funcInstalled = false,
+    funcFireInstalled = false, funcInvokeInstalled = false, funcRayInstalled = false,
+}
 
 local function newStat(remote)
     return { remote = remote, count = 0, posHits = 0, strHits = 0, instHits = 0, strings = {} }
@@ -1395,7 +1402,10 @@ function Scan.startLearn(kind)
         UI.notify("Aprender", "Executor sem hookmetamethod/getnamecallmethod/checkcaller.", 6, true)
         return
     end
-    Hooks.ensureNamecall()
+    if not Hooks.ensureNamecall() then
+        UI.notify("Aprender", "Não foi possível instalar o hook do Scanner.", 6, true)
+        return
+    end
     local L = { kind = kind, phase = "baseline", baseline = {}, hits = {} }
     Scan.learn = L
     UI.notify("Aprendendo " .. kind, "Fique parado 2s e NÃO atire ainda...", 3)
@@ -1560,37 +1570,6 @@ function Hooks.ensureNamecall()
                     end)
                 end
             end
-            if CFG.silentHookMethod == "Namecall" and CFG.silentEnabled and CFG.silentRemote
-               and Silent.fireRemote and self == Silent.fireRemote and Silent.apply() then
-                local ok, out = pcall(rewriteRemote, args)
-                if ok and out then
-                    setNC(method)
-                    return old(self, unpack(out, 1, out.n))
-                end
-            end
-        elseif method == "Raycast" then
-            if CFG.silentHookMethod == "Namecall" and CFG.silentEnabled and CFG.silentRaycast and self == Workspace then
-                local o, d = ...
-                if typeof(o) == "Vector3" and typeof(d) == "Vector3" and Silent.apply() then
-                    local nd = Silent.redirect(o, d)
-                    if nd then
-                        setNC(method)
-                        return old(self, o, nd, select(3, ...))
-                    end
-                end
-            end
-        elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList"
-            or method == "FindPartOnRayWithWhitelist" then
-            if CFG.silentHookMethod == "Namecall" and CFG.silentEnabled and CFG.silentFindPart and self == Workspace then
-                local ray = ...
-                if typeof(ray) == "Ray" and Silent.apply() then
-                    local nd = Silent.redirect(ray.Origin, ray.Direction)
-                    if nd then
-                        setNC(method)
-                        return old(self, Ray.new(ray.Origin, nd), select(2, ...))
-                    end
-                end
-            end
         end
         setNC(method)
         return old(self, ...)
@@ -1647,92 +1626,94 @@ end
 function Hooks.ensureFunctionHooks()
     if Hooks.funcInstalled then return true end
     if not (Cap.hookfunc and Cap.checkcaller) then return false end
-    local ok = pcall(function()
-        local reTmp = Instance.new("RemoteEvent")
-        local rfTmp = Instance.new("RemoteFunction")
-        local origFire = reTmp.FireServer
-        local origInvoke = rfTmp.InvokeServer
-        local origRay = Workspace.Raycast
 
-        local function fireWrap(self, ...)
-            if CFG.silentHookMethod == "Função" and not Env.dead and not checkcaller()
-               and CFG.silentEnabled and CFG.silentRemote and Silent.fireRemote and self == Silent.fireRemote
-               and Silent.apply() then
-                local args = pack(...)
-                local okr, out = pcall(rewriteRemote, args)
-                if okr and out then return origFire(self, unpack(out, 1, out.n)) end
+    local reTmp = Instance.new("RemoteEvent")
+    local rfTmp = Instance.new("RemoteFunction")
+    local ok, err = pcall(function()
+        if not Hooks.funcFireInstalled then
+            local oldFire
+            local function fireWrap(self, ...)
+                if CFG.silentEnabled and CFG.silentRemote and Silent.fireRemote
+                   and self == Silent.fireRemote and not Env.dead and not checkcaller()
+                   and Silent.apply() then
+                    local args = pack(...)
+                    local okr, out = pcall(rewriteRemote, args)
+                    if okr and out then return oldFire(self, unpack(out, 1, out.n)) end
+                end
+                return oldFire(self, ...)
             end
-            return origFire(self, ...)
+            oldFire = hookfunction(reTmp.FireServer, wrapC(fireWrap))
+            if type(oldFire) ~= "function" then error("hookfunction FireServer não retornou a função original") end
+            Hooks.funcFireInstalled = true
         end
-        local function invokeWrap(self, ...)
-            if CFG.silentHookMethod == "Função" and not Env.dead and not checkcaller()
-               and CFG.silentEnabled and CFG.silentRemote and Silent.fireRemote and self == Silent.fireRemote
-               and Silent.apply() then
-                local args = pack(...)
-                local okr, out = pcall(rewriteRemote, args)
-                if okr and out then return origInvoke(self, unpack(out, 1, out.n)) end
+
+        if not Hooks.funcInvokeInstalled then
+            local oldInvoke
+            local function invokeWrap(self, ...)
+                if CFG.silentEnabled and CFG.silentRemote and Silent.fireRemote
+                   and self == Silent.fireRemote and not Env.dead and not checkcaller()
+                   and Silent.apply() then
+                    local args = pack(...)
+                    local okr, out = pcall(rewriteRemote, args)
+                    if okr and out then return oldInvoke(self, unpack(out, 1, out.n)) end
+                end
+                return oldInvoke(self, ...)
             end
-            return origInvoke(self, ...)
+            oldInvoke = hookfunction(rfTmp.InvokeServer, wrapC(invokeWrap))
+            if type(oldInvoke) ~= "function" then error("hookfunction InvokeServer não retornou a função original") end
+            Hooks.funcInvokeInstalled = true
         end
-        local function rayWrap(self, origin, dir, params)
-            if CFG.silentHookMethod == "Função" and not Env.dead and not checkcaller()
-               and CFG.silentEnabled and CFG.silentRaycast and self == Workspace
-               and typeof(origin) == "Vector3" and typeof(dir) == "Vector3" and Silent.apply() then
-                local nd = Silent.redirect(origin, dir)
-                if nd then return origRay(self, origin, nd, params) end
+
+        if not Hooks.funcRayInstalled then
+            local oldRay
+            local function rayWrap(self, origin, direction, params)
+                if CFG.silentEnabled and CFG.silentRaycast and self == Workspace
+                   and not Env.dead and not checkcaller()
+                   and typeof(origin) == "Vector3" and typeof(direction) == "Vector3"
+                   and Silent.apply() then
+                    local redirected = Silent.redirect(origin, direction)
+                    if redirected then return oldRay(self, origin, redirected, params) end
+                end
+                return oldRay(self, origin, direction, params)
             end
-            return origRay(self, origin, dir, params)
+            oldRay = hookfunction(Workspace.Raycast, wrapC(rayWrap))
+            if type(oldRay) ~= "function" then error("hookfunction Workspace.Raycast não retornou a função original") end
+            Hooks.funcRayInstalled = true
         end
-        hookfunction(origFire, wrapC(fireWrap))
-        hookfunction(origInvoke, wrapC(invokeWrap))
-        hookfunction(origRay, wrapC(rayWrap))
-        pcall(function() reTmp:Destroy() end)
-        pcall(function() rfTmp:Destroy() end)
     end)
-    Hooks.funcInstalled = ok and true or false
+    pcall(function() reTmp:Destroy() end)
+    pcall(function() rfTmp:Destroy() end)
+
+    Hooks.funcInstalled = ok and Hooks.funcFireInstalled and Hooks.funcInvokeInstalled and Hooks.funcRayInstalled
     if not Hooks.funcInstalled then
-        UI.notify("Silent (Função)", "Não consegui instalar o hook por função neste executor.", 6, true)
+        UI.notify("Silent (Função)", "Falha ao instalar hookfunction: " .. tostring(err), 7, true)
     end
     return Hooks.funcInstalled
 end
 
 function Silent.refreshHooks()
-    if CFG.scannerCapture then
-        if not Cap.canHook then
-            UI.notify("Scanner", "Seu executor não expõe hookmetamethod, getnamecallmethod e checkcaller.", 7, true)
-        else
-            Hooks.ensureNamecall()
-        end
-    end
     if not CFG.silentEnabled then return end
-    if CFG.silentHookMethod == "Função" then
-        if not (Cap.hookfunc and Cap.checkcaller) then
-            UI.notify("Silent (Função)", "Seu executor não expõe hookfunction e checkcaller.", 7, true)
-        else
-            Hooks.ensureFunctionHooks()
-        end
-    elseif not Cap.canHook then
-        UI.notify("Silent (Namecall)", "Seu executor não expõe hookmetamethod, getnamecallmethod e checkcaller.", 7, true)
+
+    -- Silent usa somente hookfunction. Nenhum caminho do Silent instala __namecall.
+    if not (Cap.hookfunc and Cap.checkcaller) then
+        UI.notify("Silent (Função)", "Este executor não expõe hookfunction/checkcaller.", 7, true)
     else
-        Hooks.ensureNamecall()
+        Hooks.ensureFunctionHooks()
     end
+
+    -- Mouse.Hit/Target é um hook separado de __index; não instala __namecall.
     if CFG.silentMouse then
         if not Cap.hook then
-            UI.notify("Silent (Mouse)", "Mouse.Hit/Target precisa de hookmetamethod, que seu executor não expõe.", 6, true)
+            UI.notify("Silent (Mouse)", "Mouse.Hit/Target requer hookmetamethod (__index).", 6, true)
         else
             Hooks.ensureIndex()
         end
     end
 end
 
--- ao ligar o Silent pela primeira vez, ensina o fire remote sozinho
+-- Silent não inicia aprendizado automático: isso ativava o hook do Scanner (__namecall).
 function Silent.onEnabled()
     Silent.refreshHooks()
-    if CFG.silentEnabled and CFG.silentRemote and not Silent.fireRemote and not Silent.learnedOnce
-       and Cap.canHook then
-        Silent.learnedOnce = true
-        Scan.startLearn("fire")
-    end
 end
 
 pcall(function() Silent.mouse = LocalPlayer:GetMouse() end)
@@ -2454,6 +2435,7 @@ local function decodeValue(default, v)
 end
 
 function Config.apply(key, v)
+    if key == "silentHookMethod" then v = "Função" end
     local ctl = UI.controls[key]
     if ctl then ctl.set(v) else CFG[key] = v end
 end
@@ -2677,8 +2659,8 @@ local function buildTabs()
 
     -- ===================== SILENT =====================
     local s = UI.newTab("Silent")
-    if not Cap.canHook then
-        s:Label("Seu executor não expõe hookmetamethod / getnamecallmethod / checkcaller: Silent Aim e Scanner não funcionam aqui. Aimbot, ESP e Fly funcionam normalmente.", C.danger)
+    if not (Cap.hookfunc and Cap.checkcaller) then
+        s:Label("Silent requer hookfunction + checkcaller. O Scanner é independente e requer hookmetamethod + getnamecallmethod + checkcaller.", C.danger)
     end
     s:Section("Silent Aim")
     s:Toggle({ name = "Ativar Silent Aim", flag = "silentEnabled", callback = function(v) if v then Silent.onEnabled() end end })
@@ -2689,17 +2671,13 @@ local function buildTabs()
     s:Toggle({ name = "Checar parede", flag = "silentWallCheck" })
     s:Toggle({ name = "Mostrar círculo de FOV", flag = "silentShowFov" })
     s:Toggle({ name = "Marcador no alvo", flag = "silentMarker" })
-    s:Dropdown({ name = "Método do hook", flag = "silentHookMethod", options = { "Namecall", "Função" },
-                callback = function() Silent.refreshHooks() end })
-    s:Label("Namecall intercepta __namecall (também usado pelo Scanner). Função troca direto a FireServer/Raycast (hookfunction) e nunca toca __namecall; precisa de um executor com hookfunction.")
+    s:Label("Silent usa hookfunction para FireServer / InvokeServer / Workspace:Raycast. O módulo Silent não instala nem chama __namecall. Mouse.Hit/Target usa somente __index.")
     s:Section("Métodos (ligue só o que o jogo usa)")
     s:Toggle({ name = "Raycast (workspace:Raycast)", flag = "silentRaycast" })
-    s:Toggle({ name = "FindPartOnRay (jogos antigos)", flag = "silentFindPart" })
     s:Toggle({ name = "Mouse.Hit / Mouse.Target", flag = "silentMouse", callback = function() Silent.refreshHooks() end })
     s:Toggle({ name = "Remote de tiro (FireServer)", flag = "silentRemote" })
     s:Dropdown({ name = "Formato do remote", flag = "silentRemoteFormat", options = { "Auto", "Position", "Direction" } })
     s:Section("Fire remote")
-    s:Button({ name = "Aprender fire remote (2s parado, 6s atirando)", callback = function() Scan.startLearn("fire") end })
     s:Button({ name = "Ver fire remote atual", callback = function()
         if Silent.fireRemote then
             UI.notify("Fire remote", pathOf(Silent.fireRemote), 6, true)
@@ -2711,7 +2689,7 @@ local function buildTabs()
         Silent.fireRemote = nil
         UI.notify("Fire remote", "Removido.", 3, true)
     end })
-    s:Label("Cada jogo atira de um jeito. Raycast e Mouse.Hit são tratados direto. Se o jogo manda a mira por um remote, use 'Aprender fire remote'; se acertar errado, troque o Formato (Position ou Direction). Nada disso foi testado no seu jogo: valide em campo.")
+    s:Label("Modo Função: FireServer, InvokeServer e Workspace:Raycast. Selecione o remote na aba Scanner usando Listar todos > FIRE. O Scanner só usa __namecall quando ativado manualmente.")
 
     -- ===================== ESP =====================
     local e = UI.newTab("ESP")
@@ -2780,7 +2758,13 @@ local function buildTabs()
     sc:Section("Captura de remotes")
     sc:Toggle({ name = "Capturar FireServer / InvokeServer", flag = "scannerCapture", callback = function(v)
         Scan.capture = v
-        if v then Silent.refreshHooks() end
+        if v then
+            if Cap.canHook then
+                Hooks.ensureNamecall()
+            else
+                UI.notify("Scanner", "Executor sem hookmetamethod/getnamecallmethod/checkcaller.", 7, true)
+            end
+        end
     end })
     sc:Toggle({ name = "Mostrar no console (F9)", flag = "scannerLog" })
     sc:Button({ name = "Listar todos os remotes do jogo", callback = function()
