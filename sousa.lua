@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.2  (Luau, executor)
+    SOUSA MODS v1.3  (Luau, executor)
     Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
     frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
     mais alinhamento câmera+personagem, fly híbrido, speed avançado e Silent com
@@ -10,8 +10,8 @@
       círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse;
       alinha o personagem (yaw) com a câmera travada, sem mexer no pitch
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
-    · Triggerbot, Silent Aim (Namecall: FireServer / Raycast; Mouse.Hit em __index)
-      com seleção explícita do remote na aba Scanner
+    · Triggerbot, Silent Aim (FireServer / Raycast / FindPartOnRay / Mouse.Hit),
+      com aprendizado inicial de remote e seleção manual pelo Scanner
     · ESP: box (cantos/completa), vida, nome, distância, tracer, skeleton, chams
     · Fly com o ANALÓGICO NATIVO do Roblox (ControlModule:GetMoveVector)
       + botões ▲▼ (ou Espaço / Shift no PC)
@@ -69,7 +69,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.2"
+local VERSION = "1.3"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -159,7 +159,7 @@ local DEFAULTS = {
     -- silent aim
     silentEnabled = false, silentPart = "Head", silentFov = 200, silentHitChance = 100,
     silentPredict = 0, silentWallCheck = true, silentShowFov = true, silentMarker = true,
-    silentRaycast = true, silentMouse = true, silentRemote = true,
+    silentRaycast = true, silentFindPart = true, silentMouse = true, silentRemote = true,
     silentRemoteFormat = "Auto", silentHookMethod = "Namecall",
     -- esp
     espEnabled = false, espBox = true, espBoxStyle = "Corners", espHealth = true,
@@ -177,6 +177,7 @@ local DEFAULTS = {
     -- interface
     menuKey = "RightShift", hud = true, notifications = true,
     accent = Color3.fromRGB(0, 224, 150), moveButtons = false,
+    uiScale = 1.0, uiBubbleSize = 46, uiShowBubble = true,
 }
 local CFG = {}
 for k, v in pairs(DEFAULTS) do CFG[k] = v end
@@ -422,6 +423,26 @@ end
 function UI.setVisible(v)
     UI.visible = v and true or false
     if UI.main then UI.main.Visible = UI.visible end
+end
+
+function UI.setScale(v)
+    v = clamp(tonumber(v) or 1, 0.75, 1.25)
+    CFG.uiScale = v
+    if UI.mainScale then UI.mainScale.Scale = v end
+end
+
+function UI.setBubbleSize(v)
+    v = clamp(tonumber(v) or 46, 34, 72)
+    CFG.uiBubbleSize = v
+    if UI.bubble then
+        UI.bubble.Size = UDim2.fromOffset(v, v)
+        UI.bubble.TextSize = math.floor(v * 0.43)
+    end
+end
+
+function UI.setBubbleVisible(v)
+    CFG.uiShowBubble = v and true or false
+    if UI.bubble then UI.bubble.Visible = CFG.uiShowBubble end
 end
 
 -- ------------------------------------------------------------
@@ -846,6 +867,7 @@ function UI.init()
     round(main, 12)
     outline(main, C.stroke, 1)
     UI.main = main
+    UI.mainScale = mk("UIScale", { Scale = clamp(tonumber(CFG.uiScale) or 1, 0.75, 1.25) }, main)
 
     local top = mk("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = C.panel, BorderSizePixel = 0 }, main)
     local title = text(top, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0, 132, 1, 0), RichText = true,
@@ -886,9 +908,10 @@ function UI.init()
     UI.pageHolder = mk("Frame", { Position = UDim2.fromOffset(118, 0), Size = UDim2.new(1, -118, 1, 0), BackgroundTransparency = 1 }, body)
 
     -- bolha para abrir/fechar (celular)
-    local bubble = mk("TextButton", { Name = "Bubble", Size = UDim2.fromOffset(46, 46), Position = UDim2.new(0, 14, 0.4, 0),
-                                      BackgroundColor3 = C.bg, Text = "S", Font = Enum.Font.GothamBold, TextSize = 20,
-                                      AutoButtonColor = false, TextColor3 = C.text }, UI.gui)
+    local bubbleSize = clamp(tonumber(CFG.uiBubbleSize) or 46, 34, 72)
+    local bubble = mk("TextButton", { Name = "Bubble", Size = UDim2.fromOffset(bubbleSize, bubbleSize), Position = UDim2.new(0, 14, 0.4, 0),
+                                      BackgroundColor3 = C.bg, Text = "S", Font = Enum.Font.GothamBold, TextSize = math.floor(bubbleSize * 0.43),
+                                      AutoButtonColor = false, TextColor3 = C.text, Visible = CFG.uiShowBubble ~= false }, UI.gui)
     roundFull(bubble)
     local bst = outline(bubble, UI.accent, 2)
     onAccent(function(c) bst.Color = c; bubble.TextColor3 = c end)
@@ -1118,10 +1141,43 @@ function Aim.cleanup()
     Aim.lastChar = nil
 end
 
--- escreve a direção travada na câmera (só a rotação; a posição é a atual) e, se CFG.aimAlignChar,
--- gira o personagem (só yaw, nunca pitch) para a mesma direção. É chamada em 3 pontos do frame
--- (depois da câmera do Roblox, no fim do frame e no RenderStepped), então grudar funciona mesmo
--- quando o jogo tem câmera própria que reescreve o CFrame todo frame.
+-- Alinha o corpo com a direção HORIZONTAL que a câmera realmente está usando.
+-- Separar esta etapa permite reaplicá-la depois da simulação física sem alterar o pitch do avatar.
+function Aim.alignCharacter()
+    local char = LocalPlayer.Character
+    if char ~= Aim.lastChar then
+        Aim.lastChar = char
+        Aim.autoRotateOff = false
+    end
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
+        or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+    local cam = Workspace.CurrentCamera
+    local activeLook = Aim.look ~= nil and cam ~= nil
+    local shouldAlign = activeLook and CFG.aimAlignChar and not CFG.flyEnabled
+        and hum ~= nil and root ~= nil and root:IsA("BasePart") and hum.Health > 0
+
+    if shouldAlign then
+        if not Aim.autoRotateOff then
+            Aim.savedAutoRotate = hum.AutoRotate
+            hum.AutoRotate = false
+            Aim.autoRotateOff = true
+        end
+        -- Usa o LookVector final da câmera (após o script de câmera do jogo), não um vetor antigo.
+        local cameraLook = cam.CFrame.LookVector
+        local flat = Vector3.new(cameraLook.X, 0, cameraLook.Z)
+        if flat.Magnitude > 0.001 then
+            local pos = root.Position
+            root.CFrame = CFrame.lookAt(pos, pos + flat.Unit, Vector3.new(0, 1, 0))
+        end
+    elseif Aim.autoRotateOff then
+        if hum then pcall(function() hum.AutoRotate = (Aim.savedAutoRotate ~= false) end) end
+        Aim.autoRotateOff = false
+    end
+end
+
+-- Aplica a mira à câmera e imediatamente sincroniza o yaw do personagem.
+-- O mesmo alinhamento do corpo também é repetido no Heartbeat para resistir à física do jogo.
 function Aim.apply()
     local look = Aim.look
     local cam = Workspace.CurrentCamera
@@ -1129,31 +1185,7 @@ function Aim.apply()
         local p = cam.CFrame.Position
         cam.CFrame = CFrame.lookAt(p, p + look)
     end
-
-    local char = LocalPlayer.Character
-    if char ~= Aim.lastChar then
-        Aim.lastChar = char
-        Aim.autoRotateOff = false -- personagem trocou (respawn): não herdar estado do anterior
-    end
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-    local shouldAlign = look ~= nil and CFG.aimAlignChar and not CFG.flyEnabled
-                        and hum ~= nil and root ~= nil and hum.Health > 0
-    if shouldAlign then
-        if not Aim.autoRotateOff then
-            Aim.savedAutoRotate = hum.AutoRotate
-            hum.AutoRotate = false
-            Aim.autoRotateOff = true
-        end
-        local flat = Vector3.new(look.X, 0, look.Z)
-        if flat.Magnitude > 0.001 then
-            local pos = root.Position
-            root.CFrame = CFrame.lookAt(pos, pos + flat.Unit)
-        end
-    elseif Aim.autoRotateOff then
-        if hum then pcall(function() hum.AutoRotate = (Aim.savedAutoRotate ~= false) end) end
-        Aim.autoRotateOff = false
-    end
+    Aim.alignCharacter()
 end
 
 -- passo do aimbot: trava em quem estiver dentro do círculo de FOV (um por vez); se o alvo morrer ou
@@ -1472,8 +1504,7 @@ end
 function Silent.step()
     local cam = Workspace.CurrentCamera
     if cam then Silent.camPos = cam.CFrame.Position end
-    local char = LocalPlayer.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local _, _, root = charParts(LocalPlayer)
     if root then Silent.rootPos = root.Position end
     if not CFG.silentEnabled then
         Silent.target = nil
@@ -1591,6 +1622,17 @@ function Hooks.ensureNamecall()
                 if redirected then
                     setNC(method)
                     return old(self, origin, redirected, params)
+                end
+            end
+        elseif (method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList"
+            or method == "FindPartOnRayWithWhitelist") and CFG.silentHookMethod == "Namecall"
+            and CFG.silentEnabled and CFG.silentFindPart and self == Workspace then
+            local ray = ...
+            if typeof(ray) == "Ray" and Silent.apply() then
+                local redirected = Silent.redirect(ray.Origin, ray.Direction)
+                if redirected then
+                    setNC(method)
+                    return old(self, Ray.new(ray.Origin, redirected), select(2, ...))
                 end
             end
         end
@@ -1741,9 +1783,16 @@ function Silent.refreshHooks()
     end
 end
 
--- Silent não inicia aprendizado automático: isso ativava o hook do Scanner (__namecall).
+-- Recupera o comportamento da versão inicial: ao ligar Silent pela primeira vez,
+-- aprende o remote de tiro automaticamente (2 s de referência + 6 s disparando).
+-- A captura é pontual; o Scanner contínuo continua dependendo do toggle próprio.
 function Silent.onEnabled()
     Silent.refreshHooks()
+    if CFG.silentEnabled and CFG.silentRemote and not Silent.fireRemote
+       and not Silent.learnedOnce and Cap.canHook then
+        Silent.learnedOnce = true
+        Scan.startLearn("fire")
+    end
 end
 
 pcall(function() Silent.mouse = LocalPlayer:GetMouse() end)
@@ -2536,6 +2585,7 @@ function Config.load()
             local raw = data[k]
             if k == "silentHookMethod" and raw == "Função" then raw = "Namecall" end
             if k == "espTeams" and raw == false then raw = true end
+            if k == "aimAlignChar" and raw == nil then raw = true end
             if k == "espMaxDist" and raw == 1500 then raw = 5000 end
             local v = decodeValue(def, raw)
             if v ~= nil then
@@ -2618,6 +2668,7 @@ local function startLoops()
         safe("aim-apply2", Aim.apply)
     end)
     Janitor.connect(RunService.Heartbeat, function(dt)
+        safe("aim-body-physics", Aim.alignCharacter)
         safe("speed", Move.speedStep, dt)
         safe("hud", Hud.update, dt)
     end)
@@ -2701,7 +2752,8 @@ local function buildTabs()
     a:Toggle({ name = "Checar parede (só alvos visíveis)", flag = "aimWallCheck" })
     a:Toggle({ name = "Travar no alvo (sticky)", flag = "aimSticky" })
     a:Toggle({ name = "Só mirar com Tool equipada", flag = "aimToolOnly" })
-    a:Toggle({ name = "Girar o corpo junto com a câmera", flag = "aimAlignChar" })
+    a:Toggle({ name = "Alinhar corpo com a câmera (yaw)", flag = "aimAlignChar" })
+    a:Label("Com esta opção ativa, a câmera aponta para o alvo e o personagem acompanha a mesma direção horizontal. O alinhamento é reaplicado durante o frame e após a física; o avatar não inclina o tronco para cima/baixo.")
     a:Section("Visual")
     a:Toggle({ name = "Mostrar círculo de FOV", flag = "aimShowFov" })
     a:Toggle({ name = "Marcador no alvo", flag = "aimMarker" })
@@ -2733,10 +2785,11 @@ local function buildTabs()
     s:Toggle({ name = "Checar parede", flag = "silentWallCheck" })
     s:Toggle({ name = "Mostrar círculo de FOV", flag = "silentShowFov" })
     s:Toggle({ name = "Marcador no alvo", flag = "silentMarker" })
-    s:Label("Namecall é o modo recomendado: intercepta as chamadas Roblox comuns feitas com :FireServer() e :Raycast(). Função fica como alternativa experimental para jogos que chamam os métodos diretamente.")
+    s:Label("Namecall é o modo recomendado: cobre :FireServer(), :Raycast() e os métodos antigos FindPartOnRay. Função fica como alternativa experimental para jogos que chamam os métodos diretamente.")
     s:Dropdown({ name = "Método de hook", flag = "silentHookMethod", options = { "Namecall", "Função" }, callback = function() Silent.refreshHooks() end })
     s:Section("Métodos (ligue só o que o jogo usa)")
     s:Toggle({ name = "Raycast (workspace:Raycast)", flag = "silentRaycast" })
+    s:Toggle({ name = "FindPartOnRay (jogos antigos)", flag = "silentFindPart" })
     s:Toggle({ name = "Mouse.Hit / Mouse.Target", flag = "silentMouse", callback = function() Silent.refreshHooks() end })
     s:Toggle({ name = "Remote de tiro (FireServer)", flag = "silentRemote" })
     s:Dropdown({ name = "Formato do remote", flag = "silentRemoteFormat", options = { "Auto", "Position", "Direction" } })
@@ -2751,9 +2804,10 @@ local function buildTabs()
     end })
     s:Button({ name = "Limpar fire remote", danger = true, callback = function()
         Silent.fireRemote = nil
-        UI.notify("Fire remote", "Removido.", 3, true)
+        Silent.learnedOnce = false
+        UI.notify("Fire remote", "Removido. Ao reativar o Silent, o aprendizado automático poderá rodar novamente.", 4, true)
     end })
-    s:Label("Aprender remote: fique 2s sem atirar e depois dispare por 6s quando avisado. Também pode escolher um remote na aba Scanner em Listar todos > FIRE. O Scanner só captura quando você inicia essa ação ou liga a captura manualmente.")
+    s:Label("Ao ligar o Silent sem remote selecionado, o primeiro aprendizado começa automaticamente: 2s sem atirar e depois 6s disparando. Também pode iniciar pelo botão ou escolher na aba Scanner em Listar todos > FIRE. A captura contínua do Scanner continua separada.")
 
     -- ===================== ESP =====================
     local e = UI.newTab("ESP")
@@ -2882,6 +2936,11 @@ local function buildTabs()
     cf:Toggle({ name = "HUD de status no topo", flag = "hud", callback = function(v) UI.hud.Visible = v end })
     cf:Toggle({ name = "Notificações", flag = "notifications" })
     cf:Color({ name = "Cor do tema", flag = "accent", callback = function(c) UI.setAccent(c) end })
+    cf:Slider({ name = "Escala da interface", flag = "uiScale", min = 0.75, max = 1.25, step = 0.05,
+        callback = function(v) UI.setScale(v) end })
+    cf:Slider({ name = "Tamanho da bolha S", flag = "uiBubbleSize", min = 34, max = 72, step = 2,
+        callback = function(v) UI.setBubbleSize(v) end })
+    cf:Toggle({ name = "Mostrar bolha flutuante", flag = "uiShowBubble", callback = function(v) UI.setBubbleVisible(v) end })
     cf:Toggle({ name = "Mover botões ▲ ▼ do Fly na tela", flag = "moveButtons", callback = function(v) UI.moveMode = v end })
     cf:Section("Configuração")
     cf:Button({ name = "Salvar config", callback = Config.save })
@@ -2905,7 +2964,7 @@ buildTabs()
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
-UI.notify("Sousa Mods v" .. VERSION, "Carregado. Toque na bolha S para abrir ou fechar o menu.", 5, true)
+UI.notify("Sousa Mods v" .. VERSION, "Carregado. A interface agora permite ajustar escala, bolha e cor; o corpo acompanha o yaw final da câmera.", 5, true)
 
 end
 
