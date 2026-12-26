@@ -1,14 +1,14 @@
 --[[
-    SOUSA MODS v1.5  (Luau, executor)
+    SOUSA MODS v1.6  (Luau, executor)
     Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
     frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
-    alinhamento físico câmera+personagem via AlignOrientation, fly híbrido, speed avançado e Silent com
+    alinhamento visual da câmera, yaw do personagem e pitch do tronco por Motor6D, fly híbrido, speed avançado e Silent com
     Namecall como modo padrão, mais alternativa experimental por hookfunction.
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
     · Aimbot por câmera: só um toggle no menu (sempre ativo), trava em quem estiver no
       círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse;
-      alinha o personagem (yaw) com a câmera travada, sem mexer no pitch
+      alinha o HumanoidRootPart apenas no yaw e o tronco/arma no pitch, sem inclinar o corpo inferior
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
     · Triggerbot, Silent Aim (FireServer / Raycast / FindPartOnRay / Mouse.Hit),
       com aprendizado inicial de remote e seleção manual pelo Scanner
@@ -152,7 +152,7 @@ local DEFAULTS = {
     -- aimbot (câmera)
     aimEnabled = false, aimPart = "Head", aimPriority = "Crosshair",
     aimFov = 150, aimSpeed = 0.6, aimPredict = 0, aimWallCheck = true, aimSticky = true,
-    aimToolOnly = false, aimShowFov = true, aimMarker = true, aimBodyFollow = true,
+    aimToolOnly = false, aimShowFov = true, aimMarker = true, aimBodyFollow = true, aimBodyPitch = true,
     -- triggerbot
     trigEnabled = false, trigDelay = 0.05, trigRate = 8, trigMaxDist = 600,
     trigToolOnly = true, trigMethod = "Tool",
@@ -1123,72 +1123,144 @@ local Aim = {
     target = nil,
     sticky = nil,
     look = nil,
-    autoRotateOff = false,
+    bodyLook = nil,
     savedAutoRotate = true,
     autoRotateHumanoid = nil,
-    alignRoot = nil,
-    alignAttachment = nil,
-    alignConstraint = nil,
     lastChar = nil,
+    pitchRecord = nil,
 }
 local Overlay = {}
 local Trig = { since = nil, last = 0, vim = nil, vimTried = false }
 local LOCK_COLOR = Color3.fromRGB(255, 70, 70)
 
--- Restaura exatamente o Humanoid cujo AutoRotate foi alterado. Guardar a instância
--- evita tentar restaurar o Humanoid novo depois de um respawn.
+-- Restaura o Transform original somente se ele ainda contiver nosso último ajuste.
+-- Assim não sobrescrevemos uma animação que tenha sido atualizada pelo jogo depois.
+function Aim.restorePitch()
+    local rec = Aim.pitchRecord
+    if rec and rec.joint and rec.joint.Parent then
+        pcall(function()
+            if rec.joint.Transform == rec.applied then
+                rec.joint.Transform = rec.base
+            end
+        end)
+    end
+    Aim.pitchRecord = nil
+end
+
+-- Restaura exatamente o Humanoid que teve AutoRotate alterado.
 function Aim.restoreAutoRotate()
     local hum = Aim.autoRotateHumanoid
     if hum then
         pcall(function()
-            if hum.Parent then
-                hum.AutoRotate = (Aim.savedAutoRotate ~= false)
-            end
+            if hum.Parent then hum.AutoRotate = (Aim.savedAutoRotate ~= false) end
         end)
     end
-    -- Remove o constraint e a attachment criados pelo Aimbot para não deixar
-    -- o personagem preso à orientação antiga ao perder o alvo/desativar a mira.
-    if Aim.alignConstraint then pcall(function() Aim.alignConstraint:Destroy() end) end
-    if Aim.alignAttachment then pcall(function() Aim.alignAttachment:Destroy() end) end
-    Aim.alignConstraint = nil
-    Aim.alignAttachment = nil
-    Aim.alignRoot = nil
+    Aim.restorePitch()
     Aim.autoRotateHumanoid = nil
-    Aim.autoRotateOff = false
 end
 
 function Aim.reset()
     Aim.target = nil
     Aim.sticky = nil
     Aim.look = nil
+    Aim.bodyLook = nil
     Aim.restoreAutoRotate()
 end
 
 function Aim.cleanup()
     Aim.restoreAutoRotate()
     Aim.lastChar = nil
+    Aim.bodyLook = nil
 end
 
--- Sincroniza o yaw do HumanoidRootPart com a MESMA direção usada pelo aimbot
--- para apontar a câmera. O AutoRotate é reafirmado a cada atualização porque
--- alguns controladores de personagem o reativam durante a partida.
-function Aim.alignCharacter()
+local function findUpperBodyJoint(char)
+    -- R15: Waist inclina apenas o tronco superior; R6: RootJoint inclina o Torso.
+    -- O HumanoidRootPart permanece sempre ereto (somente yaw).
+    local waist = char:FindFirstChild("Waist", true)
+    if waist and waist:IsA("Motor6D") then return waist end
+    local rootJoint = char:FindFirstChild("RootJoint", true)
+    if rootJoint and rootJoint:IsA("Motor6D") then return rootJoint end
+    return nil
+end
+
+local function weaponOrigin(char, root)
+    local tool = equippedTool()
+    if not tool then return root.Position end
+    local handle = tool:FindFirstChild("Handle", true)
+    if not (handle and handle:IsA("BasePart")) then return root.Position end
+    local muzzleNames = { "Muzzle", "MuzzleAttachment", "FirePoint", "BarrelAttachment", "Tip" }
+    for i = 1, #muzzleNames do
+        local muzzle = handle:FindFirstChild(muzzleNames[i], true)
+        if muzzle and muzzle:IsA("Attachment") then
+            return muzzle.WorldPosition
+        end
+    end
+    return handle.Position
+end
+
+function Aim.applyUpperBodyPitch(char, root, targetPos)
+    if not CFG.aimBodyPitch then
+        Aim.restorePitch()
+        return
+    end
+    local joint = findUpperBodyJoint(char)
+    if not joint then
+        Aim.restorePitch()
+        return
+    end
+
+    local origin = weaponOrigin(char, root)
+    local toTarget = targetPos - origin
+    if toTarget.Magnitude < 0.01 then
+        Aim.restorePitch()
+        return
+    end
+
+    -- Converte a direção do disparo para o espaço do personagem. O tronco recebe
+    -- somente pitch; nenhum pitch é aplicado ao HumanoidRootPart.
+    local localDir = root.CFrame:VectorToObjectSpace(toTarget.Unit)
+    local pitch = math.atan2(localDir.Y, -localDir.Z)
+    pitch = clamp(pitch, math.rad(-60), math.rad(60))
+
+    local current = joint.Transform
+    local base = current
+    local previous = Aim.pitchRecord
+    if previous and previous.joint == joint and current == previous.applied then
+        base = previous.base
+    elseif previous and previous.joint ~= joint then
+        Aim.restorePitch()
+        base = joint.Transform
+    end
+
+    -- O offset é aditivo sobre o Transform da animação atual. O Animator pode
+    -- continuar animando normalmente; reaplicamos o pitch no fim do frame.
+    local applied = base * CFrame.Angles(pitch, 0, 0)
+    joint.Transform = applied
+    Aim.pitchRecord = { joint = joint, base = base, applied = applied }
+end
+
+-- Sincroniza o yaw do personagem com o ponto selecionado, usando a origem do
+-- personagem/arma para reduzir paralaxe da câmera em terceira pessoa.
+-- O CFrame é reconstruído com a posição atual e direção horizontal apenas.
+function Aim.alignCharacter(dt, advanceSmoothing)
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
-        or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
-    local cam = Workspace.CurrentCamera
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local target = Aim.target
 
     if char ~= Aim.lastChar then
         Aim.restoreAutoRotate()
         Aim.lastChar = char
+        Aim.bodyLook = nil
     end
 
-    local shouldAlign = Aim.look ~= nil and cam ~= nil and CFG.aimBodyFollow
-        and not CFG.flyEnabled and hum ~= nil and root ~= nil
-        and root:IsA("BasePart") and hum.Health > 0 and not root.Anchored
+    local shouldAlign = Aim.look ~= nil and target ~= nil and target.pos ~= nil
+        and CFG.aimBodyFollow and not CFG.flyEnabled
+        and hum ~= nil and root ~= nil and root:IsA("BasePart")
+        and hum.Health > 0 and not root.Anchored
 
     if not shouldAlign then
+        Aim.bodyLook = nil
         Aim.restoreAutoRotate()
         return
     end
@@ -1200,38 +1272,30 @@ function Aim.alignCharacter()
     end
     pcall(function() hum.AutoRotate = false end)
 
-    -- AlignOrientation dirige a montagem física do avatar sem teletransportar
-    -- o HumanoidRootPart a cada frame. Isso evita que a física do personagem
-    -- sobrescreva o CFrame e deixe o corpo apontando para a direção de movimento.
-    if Aim.alignRoot ~= root or not Aim.alignConstraint or not Aim.alignConstraint.Parent then
-        if Aim.alignConstraint then pcall(function() Aim.alignConstraint:Destroy() end) end
-        if Aim.alignAttachment then pcall(function() Aim.alignAttachment:Destroy() end) end
-        local attachment = Instance.new("Attachment")
-        attachment.Name = "SousaAimBodyAttachment"
-        attachment.Parent = root
-        local align = Instance.new("AlignOrientation")
-        align.Name = "SousaAimBodyAlign"
-        align.Mode = Enum.OrientationAlignmentMode.OneAttachment
-        align.Attachment0 = attachment
-        align.RigidityEnabled = true
-        align.Responsiveness = 200
-        align.MaxTorque = 1000000000
-        align.MaxAngularVelocity = 1000000000
-        align.PrimaryAxisOnly = false
-        align.Parent = root
-        Aim.alignRoot = root
-        Aim.alignAttachment = attachment
-        Aim.alignConstraint = align
+    local origin = weaponOrigin(char, root)
+    local toTarget = target.pos - origin
+    local flat = Vector3.new(toTarget.X, 0, toTarget.Z)
+    if flat.Magnitude < 0.001 then return end
+    local desiredFlat = flat.Unit
+
+    if Aim.bodyLook == nil then
+        Aim.bodyLook = desiredFlat
+    elseif advanceSmoothing ~= false then
+        local speed = clamp(CFG.aimSpeed, 0.01, 1)
+        local delta = clamp(dt or (1 / 60), 0.001, 0.1)
+        local alpha = 1 - (1 - speed) ^ (delta * 60)
+        local blended = Aim.bodyLook:Lerp(desiredFlat, alpha)
+        Aim.bodyLook = (blended.Magnitude > 0.001) and blended.Unit or desiredFlat
     end
 
-    local look = Aim.look
-    local flat = Vector3.new(look.X, 0, look.Z)
-    if flat.Magnitude > 0.001 then
-        Aim.alignConstraint.CFrame = CFrame.lookAt(Vector3.zero, flat.Unit, Vector3.yAxis)
-    end
+    local pos = root.Position
+    local yawOnly = CFrame.lookAt(pos, pos + Aim.bodyLook, Vector3.yAxis)
+    -- Atualiza só a rotação. Não zera AssemblyLinearVelocity nem altera a posição.
+    root.CFrame = yawOnly
+    Aim.applyUpperBodyPitch(char, root, target.pos)
 end
 
--- Aplica a mesma direção suavizada à câmera e ao corpo.
+-- Aplica a direção suavizada à câmera. O pitch da câmera permanece na câmera.
 function Aim.apply()
     local look = Aim.look
     local cam = Workspace.CurrentCamera
@@ -1241,8 +1305,7 @@ function Aim.apply()
     end
 end
 
--- passo do aimbot: trava em quem estiver dentro do círculo de FOV (um por vez); se o alvo morrer ou
--- sair do círculo, passa pro próximo. Roda logo depois do script de câmera do Roblox (nunca mexe em CameraType)
+-- Passo executado logo depois do controlador de câmera padrão do Roblox.
 function Aim.step(dt)
     if not CFG.aimEnabled or (CFG.aimToolOnly and not equippedTool()) then
         Aim.reset()
@@ -1259,6 +1322,8 @@ function Aim.step(dt)
     Aim.sticky = t and t.player or nil
     if not t then
         Aim.look = nil
+        Aim.bodyLook = nil
+        Aim.alignCharacter(dt, false)
         return
     end
     local cf = cam.CFrame
@@ -1272,6 +1337,7 @@ function Aim.step(dt)
     if nl.Magnitude < 0.001 then nl = desired end
     Aim.look = nl.Unit
     Aim.apply()
+    Aim.alignCharacter(dt, true)
 end
 
 -- ------------------------------------------------------------
@@ -2708,7 +2774,7 @@ local function startLoops()
     RunService:BindToRenderStep("SousaAimLast", Enum.RenderPriority.Last.Value + 1,
         function() safe("aim-apply", Aim.apply) end)
     RunService:BindToRenderStep("SousaBodyAlign", Enum.RenderPriority.Last.Value + 2,
-        function() safe("aim-body-render", Aim.alignCharacter) end)
+        function(dt) safe("aim-body-render", Aim.alignCharacter, dt, false) end)
     Janitor.add(function()
         pcall(function() RunService:UnbindFromRenderStep("SousaBodyAlign") end)
         pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
@@ -2722,9 +2788,9 @@ local function startLoops()
         safe("trigger", Trig.step)
         safe("flybuttons", Fly.updateButtons)
         safe("aim-apply2", Aim.apply)
+        safe("aim-body-render2", Aim.alignCharacter, dt, false)
     end)
     Janitor.connect(RunService.Heartbeat, function(dt)
-        safe("aim-body-physics", Aim.alignCharacter)
         safe("speed", Move.speedStep, dt)
         safe("hud", Hud.update, dt)
     end)
@@ -2808,8 +2874,9 @@ local function buildTabs()
     a:Toggle({ name = "Checar parede (só alvos visíveis)", flag = "aimWallCheck" })
     a:Toggle({ name = "Travar no alvo (sticky)", flag = "aimSticky" })
     a:Toggle({ name = "Só mirar com Tool equipada", flag = "aimToolOnly" })
-    a:Toggle({ name = "Sincronizar corpo com a câmera", flag = "aimBodyFollow", callback = function(v) if not v then Aim.restoreAutoRotate() end end })
-    a:Label("Alinhamento físico: usa AlignOrientation para manter o corpo na mesma direção horizontal da câmera, sem reposicionar o personagem a cada frame. Não força a inclinação vertical do avatar.")
+    a:Toggle({ name = "Sincronizar corpo com a câmera (yaw)", flag = "aimBodyFollow", callback = function(v) if not v then Aim.restoreAutoRotate() end end })
+    a:Toggle({ name = "Acompanhar inclinação da mira (tronco/arma)", flag = "aimBodyPitch", callback = function(v) if not v then Aim.restorePitch() end end })
+    a:Label("O HumanoidRootPart recebe apenas yaw. O pitch vertical é aplicado ao Waist (R15) ou RootJoint (R6), mantendo o corpo inferior ereto.")
     a:Section("Visual")
     a:Toggle({ name = "Mostrar círculo de FOV", flag = "aimShowFov" })
     a:Toggle({ name = "Marcador no alvo", flag = "aimMarker" })
