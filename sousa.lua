@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.10  (Luau, executor)
+    SOUSA MODS v1.11  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
     Correções: fallback de rigs, isolamento por jogador, alcance ilimitado e busca
     de visibilidade sem limite fixo de seis candidatos.
@@ -65,7 +65,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.10"
+local VERSION = "1.11"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -1011,23 +1011,40 @@ do
         return Vector2.new(vs.X * 0.5, vs.Y * 0.5)
     end
 
-    -- posição (e a BasePart real) de cada "parte alvo"
+    -- Resolve partes recursivamente e usa fallback para rigs customizados.
+    local function firstBasePart(char, names)
+        for i = 1, #names do
+            local p = char:FindFirstChild(names[i], true)
+            if p and p:IsA("BasePart") then return p end
+        end
+        return nil
+    end
+
     function Targeting.pointOf(char, which)
+        local head = firstBasePart(char, { "Head" })
+        local torso = firstBasePart(char, { "UpperTorso", "Torso", "LowerTorso" })
+        local root = findCharacterRoot(char)
+
         if which == "Head" then
-            local p = char:FindFirstChild("Head")
+            local p = head or torso or root
             if p then return p.Position, p end
         elseif which == "Chest" then
-            local p = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+            local p = torso or root or head
             if p then return p.Position, p end
         elseif which == "Root" then
-            local p = char:FindFirstChild("HumanoidRootPart")
+            local p = root or torso or head
             if p then return p.Position, p end
         elseif which == "Neck" then
-            local h = char:FindFirstChild("Head")
-            local t = char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
-            if h and t then return (h.Position + t.Position) * 0.5, h end
-            if h then return h.Position, h end
+            if head and torso then return (head.Position + torso.Position) * 0.5, head end
+            local p = head or torso or root
+            if p then return p.Position, p end
         end
+        local fallback = firstBasePart(char, { "HumanoidRootPart", "Head", "UpperTorso", "Torso", "LowerTorso" })
+        if not fallback then
+            local ok, part = pcall(function() return char:FindFirstChildWhichIsA("BasePart", true) end)
+            if ok then fallback = part end
+        end
+        if fallback then return fallback.Position, fallback end
         return nil
     end
 
@@ -1035,9 +1052,11 @@ do
         local bestPos, bestPart, bestD = nil, nil, math.huge
         for i = 1, #CLOSEST_SET do
             local pos, part = Targeting.pointOf(char, CLOSEST_SET[i])
-            if pos then
-                local sp, on = cam:WorldToViewportPoint(pos)
-                if on and sp.Z > 0 then
+            if pos and part then
+                local sp = cam:WorldToViewportPoint(pos)
+                -- Não exige que o ponto esteja dentro da tela: o raio de FOV pode
+                -- ultrapassar a borda em telas pequenas ou com FOV maior.
+                if sp.Z > 0 then
                     local dx, dy = sp.X - center.X, sp.Y - center.Y
                     local d = dx * dx + dy * dy
                     if d < bestD then bestD, bestPos, bestPart = d, pos, part end
@@ -1059,13 +1078,17 @@ do
         local ignore = Targeting.ignoreList()
         local dir = pos - origin
         local result = false
-        for _ = 1, 4 do
+        -- Avatares e mapas podem ter várias peças decorativas sem colisão entre
+        -- a câmera e o alvo. Não encerra a visibilidade após apenas quatro peças.
+        for _ = 1, 32 do
             rayParams.FilterDescendantsInstances = ignore
             local hit = Workspace:Raycast(origin, dir, rayParams)
             if not hit then result = true; break end
             local inst = hit.Instance
             if inst:IsDescendantOf(char) then result = true; break end
-            local okp, seeThru = pcall(function() return inst.Transparency >= 0.9 or not inst.CanCollide end)
+            local okp, seeThru = pcall(function()
+                return inst.Transparency >= 0.9 or not inst.CanCollide
+            end)
             if okp and seeThru then
                 ignore[#ignore + 1] = inst
             else
@@ -1082,12 +1105,17 @@ do
         if not cam then return nil end
         local center = Targeting.center(o.center)
         local camPos = cam.CFrame.Position
-        local cands, n = {}, 0
+        local cands = {}
         local list = Players:GetPlayers()
+
+        -- Isola cada jogador: um rig incomum ou uma propriedade que falhe não
+        -- interrompe a busca dos demais jogadores do servidor.
         for i = 1, #list do
             local plr = list[i]
-            local char, hum, root = targetParts(plr)
-            if char then
+            local okCandidate, candidate = pcall(function()
+                local char, hum, root = targetParts(plr)
+                if not char then return nil end
+
                 local sticky = (o.sticky ~= nil and o.sticky == plr)
                 local fov = sticky and (o.fov * 1.35) or o.fov
                 local pos, part
@@ -1096,33 +1124,39 @@ do
                 else
                     pos, part = Targeting.pointOf(char, o.part)
                 end
-                if pos then
-                    if o.predict and o.predict > 0 then
-                        pos = pos + part.AssemblyLinearVelocity * o.predict
-                    end
-                    local sp, on = cam:WorldToViewportPoint(pos)
-                    if on and sp.Z > 0 then
-                        local dx, dy = sp.X - center.X, sp.Y - center.Y
-                        local d2 = math.sqrt(dx * dx + dy * dy)
-                        local dist = (pos - camPos).Magnitude
-                        local withinMax = (o.maxDist == nil) or (o.maxDist <= 0) or (dist <= o.maxDist)
-                        if d2 <= fov and withinMax then
-                            local score
-                            if o.priority == "Distance" then score = dist
-                            elseif o.priority == "Health" then score = hum.Health
-                            else score = d2 end
-                            if sticky then score = score - 1e9 end
-                            n = n + 1
-                            cands[n] = { player = plr, char = char, hum = hum, root = root, pos = pos, part = part,
-                                         d2 = d2, dist = dist, score = score, screen = Vector2.new(sp.X, sp.Y) }
-                        end
-                    end
+                if not pos or not part then return nil end
+
+                if o.predict and o.predict > 0 then
+                    pos = pos + part.AssemblyLinearVelocity * o.predict
                 end
+
+                local sp = cam:WorldToViewportPoint(pos)
+                if sp.Z <= 0 then return nil end
+                local dx, dy = sp.X - center.X, sp.Y - center.Y
+                local d2 = math.sqrt(dx * dx + dy * dy)
+                local dist = (root.Position - camPos).Magnitude
+                local withinMax = (o.maxDist == nil) or (o.maxDist <= 0) or (dist <= o.maxDist)
+                if d2 > fov or not withinMax then return nil end
+
+                local score
+                if o.priority == "Distance" then score = dist
+                elseif o.priority == "Health" then score = hum.Health
+                else score = d2 end
+                if sticky then score = score - 1e9 end
+
+                return {
+                    player = plr, char = char, hum = hum, root = root, pos = pos, part = part,
+                    d2 = d2, dist = dist, score = score, screen = Vector2.new(sp.X, sp.Y),
+                }
+            end)
+            if okCandidate and candidate then
+                cands[#cands + 1] = candidate
             end
         end
-        if n == 0 then return nil end
+
+        if #cands == 0 then return nil end
         table.sort(cands, function(a, b) return a.score < b.score end)
-        for i = 1, n do
+        for i = 1, #cands do
             local c = cands[i]
             if not o.wall then return c end
             local okVisible, isVisible = pcall(Targeting.visible, camPos, c.pos, c.char)
@@ -1823,10 +1857,31 @@ do
                 maxX, maxY = math.max(maxX, point.X), math.max(maxY, point.Y)
             end
         end
-        if front == 0 then return nil end
         local viewport = cam.ViewportSize
-        -- Recorta caixas que cruzam a tela. Avatares muito grandes ou muito
-        -- próximos não são descartados só porque a projeção passa de 4000 px.
+
+        local function fallbackBounds()
+            local projected = cam:WorldToViewportPoint(root.Position)
+            if projected.Z <= 0 or projected.X < 0 or projected.X > viewport.X
+                or projected.Y < 0 or projected.Y > viewport.Y then
+                return nil
+            end
+            local fov = math.max(1, cam.FieldOfView)
+            local focal = viewport.Y / (2 * math.tan(math.rad(fov) * 0.5))
+            local scale = focal / math.max(projected.Z, 0.1)
+            local width = clamp(boxSize.X * scale, 8, viewport.X)
+            local height = clamp(boxSize.Y * scale, 12, viewport.Y * 2)
+            local left = clamp(projected.X - width * 0.5, 0, viewport.X)
+            local top = clamp(projected.Y - height * 0.72, 0, viewport.Y)
+            local right = clamp(projected.X + width * 0.5, 0, viewport.X)
+            local bottom = clamp(projected.Y + height * 0.28, 0, viewport.Y)
+            if right - left < 4 or bottom - top < 4 then return nil end
+            return left, top, right - left, bottom - top
+        end
+
+        -- Se a câmera atravessa o volume do avatar, os oito cantos podem ficar
+        -- atrás do plano de projeção. Usa o root e o tamanho real como fallback.
+        if front == 0 then return fallbackBounds() end
+        -- Recorta caixas que cruzam a tela sem descartar avatares próximos.
         if maxX < 0 or minX > viewport.X or maxY < 0 or minY > viewport.Y then
             return nil
         end
@@ -1835,7 +1890,7 @@ do
         minY = clamp(minY, 0, viewport.Y)
         maxY = clamp(maxY, 0, viewport.Y)
         local width, height = maxX - minX, maxY - minY
-        if width < 4 or height < 4 then return nil end
+        if width < 4 or height < 4 then return fallbackBounds() end
         return minX, minY, width, height
     end
 
@@ -2907,6 +2962,7 @@ local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
 if not ok then fatal(err) end
+You’re out of attachments for now. Start a free Plus trial for more, or try again tomorrow after 4:00 AM.
 
 
 
