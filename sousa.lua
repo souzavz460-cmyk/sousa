@@ -1,23 +1,23 @@
 --[[
-    SOUSA MODS v1.1  (Luau, executor)
+    SOUSA MODS v1.2  (Luau, executor)
     Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
     frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
-    mais alinhamento câmera+personagem, fly híbrido, speed avançado e 2º método de
-    hook pro Silent (hookfunction, sem tocar __namecall).
+    mais alinhamento câmera+personagem, fly híbrido, speed avançado e Silent com
+    Namecall como modo padrão, mais alternativa experimental por hookfunction.
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
     · Aimbot por câmera: só um toggle no menu (sempre ativo), trava em quem estiver no
       círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse;
       alinha o personagem (yaw) com a câmera travada, sem mexer no pitch
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
-    · Triggerbot, Silent Aim (hookfunction: Raycast / Mouse.Hit / remote)
+    · Triggerbot, Silent Aim (Namecall: FireServer / Raycast; Mouse.Hit em __index)
       com seleção explícita do remote na aba Scanner
     · ESP: box (cantos/completa), vida, nome, distância, tracer, skeleton, chams
     · Fly com o ANALÓGICO NATIVO do Roblox (ControlModule:GetMoveVector)
       + botões ▲▼ (ou Espaço / Shift no PC)
     · Speed, teleport, tools, scanner de remotes separado, HUD, config salva, Unload limpo
 
-    NÃO foi testado dentro do Roblox (só checagem de sintaxe + simulação local).
+    NÃO foi testado dentro do Roblox; passou apenas por verificações estáticas de estrutura e fluxo.
 ]]
 
 local genv = (type(getgenv) == "function" and getgenv()) or _G
@@ -69,7 +69,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.1"
+local VERSION = "1.2"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -160,13 +160,13 @@ local DEFAULTS = {
     silentEnabled = false, silentPart = "Head", silentFov = 200, silentHitChance = 100,
     silentPredict = 0, silentWallCheck = true, silentShowFov = true, silentMarker = true,
     silentRaycast = true, silentMouse = true, silentRemote = true,
-    silentRemoteFormat = "Auto", silentHookMethod = "Função",
+    silentRemoteFormat = "Auto", silentHookMethod = "Namecall",
     -- esp
     espEnabled = false, espBox = true, espBoxStyle = "Corners", espHealth = true,
     espName = true, espDist = true, espTracer = false, espTracerFrom = "Bottom",
-    espSkeleton = false, espChams = false, espTeams = false, espTeamColor = false,
+    espSkeleton = false, espChams = false, espTeams = true, espTeamColor = false,
     espVisCheck = false, espColor = Color3.fromRGB(0, 255, 140),
-    espVisColor = Color3.fromRGB(255, 80, 80), espMaxDist = 1500, espTextSize = 13,
+    espVisColor = Color3.fromRGB(255, 80, 80), espMaxDist = 5000, espTextSize = 13,
     -- movimento
     speedEnabled = false, speedValue = 60, speedMode = "WalkSpeed", speedRamp = 0,
     speedSprintKey = "None", speedSprintMult = 1.5,
@@ -206,7 +206,10 @@ local function charParts(plr)
     local hum = char:FindFirstChildOfClass("Humanoid")
     if not hum or hum.Health <= 0 then return nil end
     local root = char:FindFirstChild("HumanoidRootPart")
-    if not root then return nil end
+        or char.PrimaryPart
+        or char:FindFirstChild("UpperTorso")
+        or char:FindFirstChild("Torso")
+    if not root or not root:IsA("BasePart") then return nil end
     return char, hum, root
 end
 
@@ -1454,12 +1457,12 @@ function Silent.apply()
     return true
 end
 
--- só redireciona raios "de arma": longos e saindo perto da câmera/personagem
+-- redireciona raios vindos da região da câmera/personagem; aceita alcances curtos
 function Silent.redirect(origin, dir)
     local tgt = Silent.target
     if not tgt then return nil end
     local mag = dir.Magnitude
-    if mag < 50 then return nil end
+    if mag < 1 then return nil end
     if (origin - Silent.camPos).Magnitude > 40 and (origin - Silent.rootPos).Magnitude > 40 then return nil end
     local to = tgt.pos - origin
     if to.Magnitude < 0.01 then return nil end
@@ -1561,13 +1564,33 @@ function Hooks.ensureNamecall()
 
         if method == "FireServer" or method == "InvokeServer" then
             local args = pack(...)
+            -- Scanner captura somente quando seu próprio toggle/aprendizado está ativo.
             if Scan.capture or Scan.learn then
                 Scan.record(self, args)
                 if Scan.capture and CFG.scannerLog then
                     local remote = self
                     task.defer(function()
-                        print("[ZeroScanner] " .. pathOf(remote) .. " -> " .. method, unpack(args, 1, args.n))
+                        print("[SousaScanner] " .. pathOf(remote) .. " -> " .. method, unpack(args, 1, args.n))
                     end)
+                end
+            end
+            -- Silent: ramo separado, condicionado ao método selecionado e ao remote escolhido.
+            if CFG.silentHookMethod == "Namecall" and CFG.silentEnabled and CFG.silentRemote
+               and Silent.fireRemote and self == Silent.fireRemote and Silent.apply() then
+                local okr, out = pcall(rewriteRemote, args)
+                if okr and out then
+                    setNC(method)
+                    return old(self, unpack(out, 1, out.n))
+                end
+            end
+        elseif method == "Raycast" and CFG.silentHookMethod == "Namecall"
+            and CFG.silentEnabled and CFG.silentRaycast and self == Workspace then
+            local origin, direction, params = ...
+            if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" and Silent.apply() then
+                local redirected = Silent.redirect(origin, direction)
+                if redirected then
+                    setNC(method)
+                    return old(self, origin, redirected, params)
                 end
             end
         end
@@ -1694,14 +1717,21 @@ end
 function Silent.refreshHooks()
     if not CFG.silentEnabled then return end
 
-    -- Silent usa somente hookfunction. Nenhum caminho do Silent instala __namecall.
-    if not (Cap.hookfunc and Cap.checkcaller) then
-        UI.notify("Silent (Função)", "Este executor não expõe hookfunction/checkcaller.", 7, true)
+    if CFG.silentHookMethod == "Namecall" then
+        if not Cap.canHook then
+            UI.notify("Silent (Namecall)", "Este executor não expõe hookmetamethod/getnamecallmethod/checkcaller.", 7, true)
+        else
+            Hooks.ensureNamecall()
+        end
     else
-        Hooks.ensureFunctionHooks()
+        if not (Cap.hookfunc and Cap.checkcaller) then
+            UI.notify("Silent (Função)", "Este executor não expõe hookfunction/checkcaller.", 7, true)
+        else
+            Hooks.ensureFunctionHooks()
+        end
     end
 
-    -- Mouse.Hit/Target é um hook separado de __index; não instala __namecall.
+    -- Mouse.Hit/Target continua separado no hook __index.
     if CFG.silentMouse then
         if not Cap.hook then
             UI.notify("Silent (Mouse)", "Mouse.Hit/Target requer hookmetamethod (__index).", 6, true)
@@ -1802,24 +1832,50 @@ do
         if o.hl then o.hl.Enabled = false end
     end
 
+    local function screenBounds(char, root, cam)
+        local boxCF, boxSize
+        local ok = pcall(function()
+            boxCF, boxSize = char:GetBoundingBox()
+        end)
+        if not ok or typeof(boxCF) ~= "CFrame" or typeof(boxSize) ~= "Vector3" then
+            boxCF, boxSize = root.CFrame, root.Size + Vector3.new(0, 4, 0)
+        end
+        local half = boxSize * 0.5
+        local minX, minY = math.huge, math.huge
+        local maxX, maxY = -math.huge, -math.huge
+        local front = 0
+        for mask = 0, 7 do
+            local offset = Vector3.new(
+                (mask % 2 == 0) and -half.X or half.X,
+                (math.floor(mask / 2) % 2 == 0) and -half.Y or half.Y,
+                (math.floor(mask / 4) % 2 == 0) and -half.Z or half.Z
+            )
+            local world = boxCF:PointToWorldSpace(offset)
+            local point = cam:WorldToViewportPoint(world)
+            if point.Z > 0 then
+                front = front + 1
+                minX, minY = math.min(minX, point.X), math.min(minY, point.Y)
+                maxX, maxY = math.max(maxX, point.X), math.max(maxY, point.Y)
+            end
+        end
+        if front == 0 then return nil end
+        local width, height = maxX - minX, maxY - minY
+        if height < 4 or height > 4000 then return nil end
+        if width < 4 then width = height * 0.35 end
+        return minX, minY, width, height
+    end
+
     local function draw(o, plr, char, hum, root, cam, camPos, dist, vs)
-        local scale = root.Size.Y * 0.5
-        local rp = root.Position
-        local top = cam:WorldToViewportPoint(rp + Vector3.new(0, 2.6 * scale, 0))
-        local bot = cam:WorldToViewportPoint(rp - Vector3.new(0, 3.2 * scale, 0))
-        if top.Z <= 0 or bot.Z <= 0 then hide(o) return end
-        local h = bot.Y - top.Y
-        if h < 4 or h > 4000 then hide(o) return end
-        local w = h * 0.6
-        local cx = (top.X + bot.X) * 0.5
-        local x, y = cx - w * 0.5, top.Y
+        local x, y, w, h = screenBounds(char, root, cam)
+        if not x then hide(o) return end
+        local cx = x + w * 0.5
         o.shown = true
 
         local color = CFG.espColor
         if CFG.espTeamColor and plr.Team then color = plr.TeamColor.Color end
         if CFG.espVisCheck then
             local head = char:FindFirstChild("Head")
-            if Targeting.visible(camPos, head and head.Position or rp, char) then color = CFG.espVisColor end
+            if Targeting.visible(camPos, head and head.Position or root.Position, char) then color = CFG.espVisColor end
         end
 
         -- box
@@ -2435,7 +2491,9 @@ local function decodeValue(default, v)
 end
 
 function Config.apply(key, v)
-    if key == "silentHookMethod" then v = "Função" end
+    if key == "silentHookMethod" and v ~= "Namecall" and v ~= "Função" then
+        v = "Namecall"
+    end
     local ctl = UI.controls[key]
     if ctl then ctl.set(v) else CFG[key] = v end
 end
@@ -2475,7 +2533,11 @@ function Config.load()
     local n = 0
     for k, def in pairs(DEFAULTS) do
         if not NOSAVE[k] and data[k] ~= nil then
-            local v = decodeValue(def, data[k])
+            local raw = data[k]
+            if k == "silentHookMethod" and raw == "Função" then raw = "Namecall" end
+            if k == "espTeams" and raw == false then raw = true end
+            if k == "espMaxDist" and raw == 1500 then raw = 5000 end
+            local v = decodeValue(def, raw)
             if v ~= nil then
                 Config.apply(k, v)
                 n = n + 1
@@ -2659,8 +2721,8 @@ local function buildTabs()
 
     -- ===================== SILENT =====================
     local s = UI.newTab("Silent")
-    if not (Cap.hookfunc and Cap.checkcaller) then
-        s:Label("Silent requer hookfunction + checkcaller. O Scanner é independente e requer hookmetamethod + getnamecallmethod + checkcaller.", C.danger)
+    if not Cap.canHook then
+        s:Label("O modo Namecall recomendado requer hookmetamethod (ou raw metatable), getnamecallmethod e checkcaller. Sem isso, tente Função caso o executor ofereça hookfunction + checkcaller.", C.danger)
     end
     s:Section("Silent Aim")
     s:Toggle({ name = "Ativar Silent Aim", flag = "silentEnabled", callback = function(v) if v then Silent.onEnabled() end end })
@@ -2671,13 +2733,15 @@ local function buildTabs()
     s:Toggle({ name = "Checar parede", flag = "silentWallCheck" })
     s:Toggle({ name = "Mostrar círculo de FOV", flag = "silentShowFov" })
     s:Toggle({ name = "Marcador no alvo", flag = "silentMarker" })
-    s:Label("Silent usa hookfunction para FireServer / InvokeServer / Workspace:Raycast. O módulo Silent não instala nem chama __namecall. Mouse.Hit/Target usa somente __index.")
+    s:Label("Namecall é o modo recomendado: intercepta as chamadas Roblox comuns feitas com :FireServer() e :Raycast(). Função fica como alternativa experimental para jogos que chamam os métodos diretamente.")
+    s:Dropdown({ name = "Método de hook", flag = "silentHookMethod", options = { "Namecall", "Função" }, callback = function() Silent.refreshHooks() end })
     s:Section("Métodos (ligue só o que o jogo usa)")
     s:Toggle({ name = "Raycast (workspace:Raycast)", flag = "silentRaycast" })
     s:Toggle({ name = "Mouse.Hit / Mouse.Target", flag = "silentMouse", callback = function() Silent.refreshHooks() end })
     s:Toggle({ name = "Remote de tiro (FireServer)", flag = "silentRemote" })
     s:Dropdown({ name = "Formato do remote", flag = "silentRemoteFormat", options = { "Auto", "Position", "Direction" } })
     s:Section("Fire remote")
+    s:Button({ name = "Aprender remote de tiro", callback = function() Scan.startLearn("fire") end })
     s:Button({ name = "Ver fire remote atual", callback = function()
         if Silent.fireRemote then
             UI.notify("Fire remote", pathOf(Silent.fireRemote), 6, true)
@@ -2689,13 +2753,13 @@ local function buildTabs()
         Silent.fireRemote = nil
         UI.notify("Fire remote", "Removido.", 3, true)
     end })
-    s:Label("Modo Função: FireServer, InvokeServer e Workspace:Raycast. Selecione o remote na aba Scanner usando Listar todos > FIRE. O Scanner só usa __namecall quando ativado manualmente.")
+    s:Label("Aprender remote: fique 2s sem atirar e depois dispare por 6s quando avisado. Também pode escolher um remote na aba Scanner em Listar todos > FIRE. O Scanner só captura quando você inicia essa ação ou liga a captura manualmente.")
 
     -- ===================== ESP =====================
     local e = UI.newTab("ESP")
     e:Section("Geral")
     e:Toggle({ name = "Ativar ESP", flag = "espEnabled" })
-    e:Slider({ name = "Distância máxima", flag = "espMaxDist", min = 100, max = 5000, step = 50, suffix = " studs" })
+    e:Slider({ name = "Distância máxima", flag = "espMaxDist", min = 100, max = 10000, step = 100, suffix = " studs" })
     e:Slider({ name = "Tamanho do texto", flag = "espTextSize", min = 10, max = 20, step = 1 })
     e:Toggle({ name = "Mostrar aliados também", flag = "espTeams" })
     e:Section("Elementos")
