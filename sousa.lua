@@ -1,7 +1,8 @@
 --[[
-    SOUSA MODS v1.9  (Luau, executor)
-    Aimbot pausado e exibido na interface como Manutenção; sem lógica de mira ativa.
-    Silent, ESP, Triggerbot, Scanner e recursos de movimento permanecem disponíveis.
+    SOUSA MODS v1.10  (Luau, executor)
+    Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
+    Correções: fallback de rigs, isolamento por jogador, alcance ilimitado e busca
+    de visibilidade sem limite fixo de seis candidatos.
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
@@ -64,7 +65,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.9"
+local VERSION = "1.10"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -142,7 +143,7 @@ end
 local touch = UserInputService.TouchEnabled
 local DEFAULTS = {
     -- filtros de alvo (valem para Silent e Triggerbot)
-    tgtTeamCheck = true, tgtIgnoreFF = true, tgtIgnoreFriends = false, tgtMaxDist = 2500,
+    tgtTeamCheck = true, tgtIgnoreFF = true, tgtIgnoreFriends = false, tgtMaxDist = 0,
     fovCenter = "Screen",
     -- triggerbot
     trigEnabled = false, trigDelay = 0.05, trigRate = 8, trigMaxDist = 600,
@@ -157,7 +158,7 @@ local DEFAULTS = {
     espName = true, espDist = true, espTracer = false, espTracerFrom = "Bottom",
     espSkeleton = false, espChams = false, espTeams = true, espTeamColor = false,
     espVisCheck = false, espColor = Color3.fromRGB(0, 255, 140),
-    espVisColor = Color3.fromRGB(255, 80, 80), espMaxDist = 5000, espTextSize = 13,
+    espVisColor = Color3.fromRGB(255, 80, 80), espMaxDist = 0, espTextSize = 13,
     -- movimento
     speedEnabled = false, speedValue = 60, speedMode = "WalkSpeed", speedRamp = 0,
     speedSprintKey = "None", speedSprintMult = 1.5,
@@ -192,16 +193,45 @@ local function equippedTool()
     return c and c:FindFirstChildOfClass("Tool")
 end
 
+local function findCharacterRoot(char)
+    -- Não inserir nils em uma tabela sequencial: #table fica indefinido com buracos
+    -- e podia interromper a busca antes de testar UpperTorso/Torso/Head.
+    local candidates = {}
+    local function add(part)
+        if part and part:IsA("BasePart") then
+            candidates[#candidates + 1] = part
+        end
+    end
+    add(char:FindFirstChild("HumanoidRootPart", true))
+    add(char.PrimaryPart)
+    add(char:FindFirstChild("UpperTorso", true))
+    add(char:FindFirstChild("LowerTorso", true))
+    add(char:FindFirstChild("Torso", true))
+    add(char:FindFirstChild("Head", true))
+    if candidates[1] then return candidates[1] end
+    local ok, part = pcall(function() return char:FindFirstChildWhichIsA("BasePart", true) end)
+    return (ok and part) or nil
+end
+
 local function charParts(plr)
-    local char = plr.Character
-    if not char then return nil end
-    local hum = char:FindFirstChildOfClass("Humanoid")
+    local char = plr and plr.Character
+    if not char or not char:IsA("Model") then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChildWhichIsA("Humanoid", true)
     if not hum or hum.Health <= 0 then return nil end
-    local root = char:FindFirstChild("HumanoidRootPart")
-        or char.PrimaryPart
-        or char:FindFirstChild("UpperTorso")
-        or char:FindFirstChild("Torso")
-    if not root or not root:IsA("BasePart") then return nil end
+    local root = findCharacterRoot(char)
+    if not root then return nil end
+    return char, hum, root
+end
+
+-- A ESP não reutiliza os filtros de alvo do Silent. Personagens customizados
+-- podem ser desenhados mesmo quando não têm HumanoidRootPart convencional.
+local function espParts(plr)
+    local char = plr and plr.Character
+    if not char or not char:IsA("Model") or not char.Parent then return nil end
+    local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChildWhichIsA("Humanoid", true)
+    if hum and hum.Health <= 0 then return nil end
+    local root = findCharacterRoot(char)
+    if not root then return nil end
     return char, hum, root
 end
 
@@ -227,7 +257,7 @@ local function isFriend(plr)
 end
 
 -- inimigo válido segundo os filtros globais de alvo
-local function enemyParts(plr)
+local function targetParts(plr)
     if plr == LocalPlayer then return nil end
     local char, hum, root = charParts(plr)
     if not char then return nil end
@@ -780,14 +810,14 @@ function UI.select(tab)
     for _, t in ipairs(UI.tabs) do
         local on = (t == tab)
         t.page.frame.Visible = on
+        t.bar.Visible = on and not t.maintenance
         if t.maintenance then
-            t.bar.Visible = false
-            t.lbl.TextColor3 = Color3.fromRGB(132, 137, 149)
-            t.btn.BackgroundTransparency = on and 0.35 or 1
+            t.lbl.TextColor3 = Color3.fromRGB(142, 147, 158)
             t.btn.BackgroundColor3 = Color3.fromRGB(43, 46, 55)
+            t.btn.BackgroundTransparency = on and 0 or 1
         else
-            t.bar.Visible = on
             t.lbl.TextColor3 = on and C.text or C.sub
+            t.btn.BackgroundColor3 = C.card
             t.btn.BackgroundTransparency = on and 0 or 1
         end
     end
@@ -1056,7 +1086,7 @@ do
         local list = Players:GetPlayers()
         for i = 1, #list do
             local plr = list[i]
-            local char, hum, root = enemyParts(plr)
+            local char, hum, root = targetParts(plr)
             if char then
                 local sticky = (o.sticky ~= nil and o.sticky == plr)
                 local fov = sticky and (o.fov * 1.35) or o.fov
@@ -1075,7 +1105,8 @@ do
                         local dx, dy = sp.X - center.X, sp.Y - center.Y
                         local d2 = math.sqrt(dx * dx + dy * dy)
                         local dist = (pos - camPos).Magnitude
-                        if d2 <= fov and dist <= o.maxDist then
+                        local withinMax = (o.maxDist == nil) or (o.maxDist <= 0) or (dist <= o.maxDist)
+                        if d2 <= fov and withinMax then
                             local score
                             if o.priority == "Distance" then score = dist
                             elseif o.priority == "Health" then score = hum.Health
@@ -1091,13 +1122,11 @@ do
         end
         if n == 0 then return nil end
         table.sort(cands, function(a, b) return a.score < b.score end)
-        local tests = 0
         for i = 1, n do
             local c = cands[i]
             if not o.wall then return c end
-            tests = tests + 1
-            if tests > 6 then break end
-            if Targeting.visible(camPos, c.pos, c.char) then return c end
+            local okVisible, isVisible = pcall(Targeting.visible, camPos, c.pos, c.char)
+            if okVisible and isVisible then return c end
         end
         return nil
     end
@@ -1108,7 +1137,7 @@ do
         if not model then return nil end
         local plr = Players:GetPlayerFromCharacter(model)
         if not plr then return nil end
-        local char = enemyParts(plr)
+        local char = targetParts(plr)
         if char then return plr, char end
         return nil
     end
@@ -1153,9 +1182,13 @@ function Overlay.update()
     end
     local sd = Overlay.silentDot
     local st = Overlay.silentTarget and Overlay.silentTarget()
-    if CFG.silentEnabled and CFG.silentMarker and st then
-        sd.Visible = true
-        sd.Position = UDim2.fromOffset(st.screen.X, st.screen.Y)
+    local cam = Workspace.CurrentCamera
+    if CFG.silentEnabled and CFG.silentMarker and st and cam then
+        local projected, onScreen = cam:WorldToViewportPoint(st.pos)
+        sd.Visible = onScreen and projected.Z > 0
+        if sd.Visible then
+            sd.Position = UDim2.fromOffset(projected.X, projected.Y)
+        end
     else
         sd.Visible = false
     end
@@ -1391,6 +1424,8 @@ function Silent.step()
         Silent.target = nil
         return
     end
+    -- Busca própria do Silent: usa Players:GetPlayers e filtros tgt*, nunca ESP.objs,
+    -- espEnabled, espTeams, espMaxDist ou os elementos visuais da ESP.
     Silent.target = Targeting.pick({
         part = CFG.silentPart, fov = CFG.silentFov, center = CFG.fovCenter, wall = CFG.silentWallCheck,
         predict = CFG.silentPredict, sticky = nil, priority = "Crosshair", maxDist = CFG.tgtMaxDist,
@@ -1789,9 +1824,18 @@ do
             end
         end
         if front == 0 then return nil end
+        local viewport = cam.ViewportSize
+        -- Recorta caixas que cruzam a tela. Avatares muito grandes ou muito
+        -- próximos não são descartados só porque a projeção passa de 4000 px.
+        if maxX < 0 or minX > viewport.X or maxY < 0 or minY > viewport.Y then
+            return nil
+        end
+        minX = clamp(minX, 0, viewport.X)
+        maxX = clamp(maxX, 0, viewport.X)
+        minY = clamp(minY, 0, viewport.Y)
+        maxY = clamp(maxY, 0, viewport.Y)
         local width, height = maxX - minX, maxY - minY
-        if height < 4 or height > 4000 then return nil end
-        if width < 4 then width = height * 0.35 end
+        if width < 4 or height < 4 then return nil end
         return minX, minY, width, height
     end
 
@@ -1835,7 +1879,7 @@ do
         end
 
         -- vida
-        if CFG.espHealth then
+        if CFG.espHealth and hum then
             local mh = hum.MaxHealth
             local f = (mh and mh > 0) and clamp(hum.Health / mh, 0, 1) or 0
             o.hpBg.Visible = true; o.hpFill.Visible = true
@@ -1966,32 +2010,50 @@ do
         local vs = cam.ViewportSize
         local seen = {}
         local list = Players:GetPlayers()
+
         for i = 1, #list do
             local plr = list[i]
-            if plr ~= LocalPlayer then
+            if plr ~= LocalPlayer and plr.Parent == Players then
                 seen[plr] = true
-                local char, hum, root = charParts(plr)
-                local show = (char ~= nil)
-                if show and not CFG.espTeams and isTeammate(plr) then show = false end
-                local dist = 0
-                if show then
-                    dist = (root.Position - camPos).Magnitude
-                    if dist > CFG.espMaxDist then show = false end
-                end
-                local o = ESP.objs[plr]
-                if show then
-                    if not o then
-                        o = create(plr)
-                        ESP.objs[plr] = o
+                local okPlayer, errPlayer = pcall(function()
+                    local char, hum, root = espParts(plr)
+                    local show = (char ~= nil and root ~= nil)
+                    if show and not CFG.espTeams and isTeammate(plr) then show = false end
+
+                    local dist = 0
+                    if show then
+                        dist = (root.Position - camPos).Magnitude
+                        local maxDist = tonumber(CFG.espMaxDist) or 0
+                        if maxDist > 0 and dist > maxDist then show = false end
                     end
-                    draw(o, plr, char, hum, root, cam, camPos, dist, vs)
-                elseif o then
-                    hide(o)
+
+                    local o = ESP.objs[plr]
+                    if show then
+                        if not o then
+                            o = create(plr)
+                            ESP.objs[plr] = o
+                        end
+                        draw(o, plr, char, hum, root, cam, camPos, dist, vs)
+                    elseif o then
+                        hide(o)
+                    end
+                end)
+                if not okPlayer then
+                    local o = ESP.objs[plr]
+                    if o then pcall(hide, o) end
+                    if not ESP.errors then ESP.errors = setmetatable({}, { __mode = "k" }) end
+                    if not ESP.errors[plr] then
+                        ESP.errors[plr] = true
+                        warn("[Sousa Mods] ESP ignorou um personagem com erro de desenho: " .. tostring(errPlayer))
+                    end
                 end
             end
         end
+
         for plr in pairs(ESP.objs) do
-            if not seen[plr] then ESP.remove(plr) end
+            if not seen[plr] or plr.Parent ~= Players then
+                ESP.remove(plr)
+            end
         end
     end
 end
@@ -2279,7 +2341,7 @@ function Move.tpNearest()
     local best, bestD
     local list = Players:GetPlayers()
     for i = 1, #list do
-        local c, h, r = enemyParts(list[i])
+        local c, h, r = targetParts(list[i])
         if c then
             local d = (r.Position - root.Position).Magnitude
             if not bestD or d < bestD then best, bestD = r, d end
@@ -2466,7 +2528,8 @@ function Config.load()
             local raw = data[k]
             if k == "silentHookMethod" and raw == "Função" then raw = "Namecall" end
             if k == "espTeams" and raw == false then raw = true end
-            if k == "espMaxDist" and raw == 1500 then raw = 5000 end
+            if k == "espMaxDist" and (raw == 1500 or raw == 5000) then raw = 0 end
+            if k == "tgtMaxDist" and raw == 2500 then raw = 0 end
             local v = decodeValue(def, raw)
             if v ~= nil then
                 Config.apply(k, v)
@@ -2621,7 +2684,7 @@ local function buildTabs()
     maintenance:Label("Esta função está temporariamente indisponível.", Color3.fromRGB(118, 123, 136))
     local maintenanceTab = UI.tabs[#UI.tabs]
     maintenanceTab.maintenance = true
-    maintenanceTab.lbl.TextColor3 = Color3.fromRGB(132, 137, 149)
+    maintenanceTab.lbl.TextColor3 = Color3.fromRGB(142, 147, 158)
     maintenanceTab.btn.BackgroundColor3 = Color3.fromRGB(43, 46, 55)
     maintenanceTab.btn.BackgroundTransparency = 1
     maintenanceTab.bar.Visible = false
@@ -2639,7 +2702,7 @@ local function buildTabs()
     a:Toggle({ name = "Ignorar aliados (mesmo time)", flag = "tgtTeamCheck" })
     a:Toggle({ name = "Ignorar quem tem ForceField", flag = "tgtIgnoreFF" })
     a:Toggle({ name = "Ignorar amigos do Roblox", flag = "tgtIgnoreFriends" })
-    a:Slider({ name = "Distância máxima do alvo", flag = "tgtMaxDist", min = 100, max = 5000, step = 50, suffix = " studs" })
+    a:Slider({ name = "Distância máxima do alvo (0 = ilimitada)", flag = "tgtMaxDist", min = 0, max = 50000, step = 250, suffix = " studs" })
 
     -- ===================== SILENT =====================
     local s = UI.newTab("Silent")
@@ -2647,6 +2710,7 @@ local function buildTabs()
         s:Label("O modo Namecall recomendado requer hookmetamethod (ou raw metatable), getnamecallmethod e checkcaller. Sem isso, tente Função caso o executor ofereça hookfunction + checkcaller.", C.danger)
     end
     s:Section("Silent Aim")
+    s:Label("A seleção e a bolinha vermelha são independentes da ESP. A ESP apenas desenha os personagens; o Silent procura diretamente na lista de jogadores do servidor. O marcador mostra somente o alvo atual dentro do FOV e dos filtros do Silent. Se alguém aparece na ESP mas não recebe a bolinha, confira Checar parede, FOV e os filtros de aliados/ForceField na aba Triggerbot.")
     s:Toggle({ name = "Ativar Silent Aim", flag = "silentEnabled", callback = function(v) if v then Silent.onEnabled() end end })
     s:Dropdown({ name = "Parte do corpo", flag = "silentPart", options = { "Head", "Neck", "Chest", "Root", "Closest" } })
     s:Slider({ name = "FOV", flag = "silentFov", min = 20, max = 800, step = 10, suffix = " px" })
@@ -2684,7 +2748,7 @@ local function buildTabs()
     local e = UI.newTab("ESP")
     e:Section("Geral")
     e:Toggle({ name = "Ativar ESP", flag = "espEnabled" })
-    e:Slider({ name = "Distância máxima", flag = "espMaxDist", min = 100, max = 10000, step = 100, suffix = " studs" })
+    e:Slider({ name = "Distância máxima (0 = ilimitada)", flag = "espMaxDist", min = 0, max = 50000, step = 250, suffix = " studs" })
     e:Slider({ name = "Tamanho do texto", flag = "espTextSize", min = 10, max = 20, step = 1 })
     e:Toggle({ name = "Mostrar aliados também", flag = "espTeams" })
     e:Section("Elementos")
@@ -2835,7 +2899,7 @@ buildTabs()
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
-UI.notify("Sousa Mods v" .. VERSION, "Carregado. Aimbot removido; Silent, ESP, Triggerbot e demais funções permanecem.", 5, true)
+UI.notify("Sousa Mods v" .. VERSION, "ESP e seleção do Silent atualizadas; Aimbot permanece em manutenção.", 5, true)
 
 end
 
@@ -2843,4 +2907,6 @@ local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
 if not ok then fatal(err) end
+
+
 
