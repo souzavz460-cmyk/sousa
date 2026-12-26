@@ -1,14 +1,9 @@
 --[[
-    SOUSA MODS v1.7  (Luau, executor)
-    Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
-    frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
-    sincronização da câmera com o yaw do personagem e pitch do tronco por Motor6D, fly híbrido, speed avançado e Silent com
-    Namecall como modo padrão, mais alternativa experimental por hookfunction.
+    SOUSA MODS v1.9  (Luau, executor)
+    Aimbot pausado e exibido na interface como Manutenção; sem lógica de mira ativa.
+    Silent, ESP, Triggerbot, Scanner e recursos de movimento permanecem disponíveis.
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
-    · Aimbot por câmera: só um toggle no menu (sempre ativo), trava em quem estiver no
-      círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse;
-      alinha o HumanoidRootPart e a câmera pelo mesmo vetor de mira (yaw); aplica o pitch no tronco por Motor6D
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
     · Triggerbot, Silent Aim (FireServer / Raycast / FindPartOnRay / Mouse.Hit),
       com aprendizado inicial de remote e seleção manual pelo Scanner
@@ -69,7 +64,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.7"
+local VERSION = "1.9"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -146,13 +141,9 @@ end
 -- ============================================================
 local touch = UserInputService.TouchEnabled
 local DEFAULTS = {
-    -- filtros de alvo (valem para Aimbot, Silent e Trigger)
+    -- filtros de alvo (valem para Silent e Triggerbot)
     tgtTeamCheck = true, tgtIgnoreFF = true, tgtIgnoreFriends = false, tgtMaxDist = 2500,
     fovCenter = "Screen",
-    -- aimbot (câmera)
-    aimEnabled = false, aimPart = "Head", aimPriority = "Crosshair",
-    aimFov = 150, aimSpeed = 0.6, aimPredict = 0, aimWallCheck = true, aimSticky = true,
-    aimToolOnly = false, aimShowFov = true, aimMarker = true, aimBodyFollow = true, aimBodyPitch = true,
     -- triggerbot
     trigEnabled = false, trigDelay = 0.05, trigRate = 8, trigMaxDist = 600,
     trigToolOnly = true, trigMethod = "Tool",
@@ -257,7 +248,7 @@ local function pathOf(inst)
 end
 
 -- ============================================================
--- Limpeza de uma sessão anterior (ZeroHub antigo ou Sousa Mods já carregado)
+-- Limpeza de uma sessão anterior (inclui parar Aimbot de versões antigas)
 -- ============================================================
 do
     pcall(function() RunService:UnbindFromRenderStep("ZeroAimbot") end)
@@ -789,9 +780,16 @@ function UI.select(tab)
     for _, t in ipairs(UI.tabs) do
         local on = (t == tab)
         t.page.frame.Visible = on
-        t.bar.Visible = on
-        t.lbl.TextColor3 = on and C.text or C.sub
-        t.btn.BackgroundTransparency = on and 0 or 1
+        if t.maintenance then
+            t.bar.Visible = false
+            t.lbl.TextColor3 = Color3.fromRGB(132, 137, 149)
+            t.btn.BackgroundTransparency = on and 0.35 or 1
+            t.btn.BackgroundColor3 = Color3.fromRGB(43, 46, 55)
+        else
+            t.bar.Visible = on
+            t.lbl.TextColor3 = on and C.text or C.sub
+            t.btn.BackgroundTransparency = on and 0 or 1
+        end
     end
 end
 
@@ -951,7 +949,7 @@ function UI.init()
 end
 
 -- ============================================================
--- Seleção de alvo (compartilhada por Aimbot, Silent e Trigger)
+-- Seleção de alvo (compartilhada por Silent e Triggerbot)
 -- ============================================================
 local Targeting = {}
 do
@@ -1117,192 +1115,10 @@ do
 end
 
 -- ============================================================
--- Aimbot (câmera: sempre ativo quando ligado no menu), FOV, marcadores e Triggerbot
+-- Elementos visuais restantes e Triggerbot (sem Aimbot)
 -- ============================================================
-local Aim = {
-    target = nil,
-    sticky = nil,
-    look = nil,
-    savedAutoRotate = true,
-    autoRotateHumanoid = nil,
-    lastChar = nil,
-    pitchRecord = nil,
-}
 local Overlay = {}
 local Trig = { since = nil, last = 0, vim = nil, vimTried = false }
-local LOCK_COLOR = Color3.fromRGB(255, 70, 70)
-
--- Restaura o Transform original somente se ele ainda contiver nosso último ajuste.
--- Assim não sobrescrevemos uma animação que tenha sido atualizada pelo jogo depois.
-function Aim.restorePitch()
-    local rec = Aim.pitchRecord
-    if rec and rec.joint and rec.joint.Parent then
-        pcall(function()
-            if rec.joint.Transform == rec.applied then
-                rec.joint.Transform = rec.base
-            end
-        end)
-    end
-    Aim.pitchRecord = nil
-end
-
--- Restaura exatamente o Humanoid que teve AutoRotate alterado.
-function Aim.restoreAutoRotate()
-    local hum = Aim.autoRotateHumanoid
-    if hum then
-        pcall(function()
-            if hum.Parent then hum.AutoRotate = (Aim.savedAutoRotate ~= false) end
-        end)
-    end
-    Aim.restorePitch()
-    Aim.autoRotateHumanoid = nil
-end
-
-function Aim.reset()
-    Aim.target = nil
-    Aim.sticky = nil
-    Aim.look = nil
-    Aim.restoreAutoRotate()
-end
-
-function Aim.cleanup()
-    Aim.restoreAutoRotate()
-    Aim.lastChar = nil
-end
-
-local function findUpperBodyJoint(char)
-    -- R15: Waist inclina apenas o tronco superior; R6: RootJoint inclina o Torso.
-    -- O HumanoidRootPart permanece sempre ereto (somente yaw).
-    local waist = char:FindFirstChild("Waist", true)
-    if waist and waist:IsA("Motor6D") then return waist end
-    local rootJoint = char:FindFirstChild("RootJoint", true)
-    if rootJoint and rootJoint:IsA("Motor6D") then return rootJoint end
-    return nil
-end
-
-function Aim.applyUpperBodyPitch(char, root)
-    if not CFG.aimBodyPitch then
-        Aim.restorePitch()
-        return
-    end
-    local joint = findUpperBodyJoint(char)
-    if not joint then
-        Aim.restorePitch()
-        return
-    end
-
-    -- Usa o mesmo vetor mundial já suavizado que é aplicado à câmera.
-    -- Não recalcula a direção a partir do muzzle/HRP, pois isso criava
-    -- uma segunda linha de mira com paralaxe e deixava câmera e corpo divergentes.
-    local look = Aim.look
-    if not look or look.Magnitude < 0.001 then
-        Aim.restorePitch()
-        return
-    end
-    local localDir = root.CFrame:VectorToObjectSpace(look.Unit)
-    local pitch = math.atan2(localDir.Y, -localDir.Z)
-    pitch = clamp(pitch, math.rad(-60), math.rad(60))
-
-    local current = joint.Transform
-    local base = current
-    local previous = Aim.pitchRecord
-    if previous and previous.joint == joint and current == previous.applied then
-        base = previous.base
-    elseif previous and previous.joint ~= joint then
-        Aim.restorePitch()
-        base = joint.Transform
-    end
-
-    -- Mantém a animação como base e aplica somente a inclinação vertical.
-    local applied = base * CFrame.Angles(pitch, 0, 0)
-    joint.Transform = applied
-    Aim.pitchRecord = { joint = joint, base = base, applied = applied }
-end
-
--- Corpo e câmera usam exatamente Aim.look. Assim, quando o jogador e o alvo
--- se deslocam, não há uma segunda direção calculada a partir de outro ponto
--- (Handle/muzzle) que possa girar o corpo para um lado diferente da câmera.
-function Aim.alignCharacter(dt, advanceSmoothing)
-    local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
-    local root = char and char:FindFirstChild("HumanoidRootPart")
-
-    if char ~= Aim.lastChar then
-        Aim.restoreAutoRotate()
-        Aim.lastChar = char
-    end
-
-    local look = Aim.look
-    local shouldAlign = look ~= nil and look.Magnitude > 0.001
-        and CFG.aimBodyFollow and not CFG.flyEnabled
-        and hum ~= nil and root ~= nil and root:IsA("BasePart")
-        and hum.Health > 0 and not root.Anchored
-
-    if not shouldAlign then
-        Aim.restoreAutoRotate()
-        return
-    end
-
-    if Aim.autoRotateHumanoid ~= hum then
-        Aim.restoreAutoRotate()
-        Aim.autoRotateHumanoid = hum
-        Aim.savedAutoRotate = hum.AutoRotate
-    end
-    pcall(function() hum.AutoRotate = false end)
-
-    -- Projeta o mesmo Aim.look no plano XZ. O HRP recebe apenas yaw, nunca pitch.
-    local flat = Vector3.new(look.X, 0, look.Z)
-    if flat.Magnitude < 0.001 then return end
-    local pos = root.Position
-    root.CFrame = CFrame.lookAt(pos, pos + flat.Unit, Vector3.yAxis)
-
-    -- Como o HRP já está alinhado ao yaw, o Motor6D recebe apenas o pitch.
-    Aim.applyUpperBodyPitch(char, root)
-end
-
--- Aplica a direção suavizada à câmera. O pitch da câmera permanece na câmera.
-function Aim.apply()
-    local look = Aim.look
-    local cam = Workspace.CurrentCamera
-    if look and cam then
-        local p = cam.CFrame.Position
-        cam.CFrame = CFrame.lookAt(p, p + look)
-    end
-end
-
--- Passo executado logo depois do controlador de câmera padrão do Roblox.
-function Aim.step(dt)
-    if not CFG.aimEnabled or (CFG.aimToolOnly and not equippedTool()) then
-        Aim.reset()
-        return
-    end
-    local cam = Workspace.CurrentCamera
-    if not cam then return end
-    local t = Targeting.pick({
-        part = CFG.aimPart, fov = CFG.aimFov, center = CFG.fovCenter, wall = CFG.aimWallCheck,
-        predict = CFG.aimPredict, sticky = CFG.aimSticky and Aim.sticky or nil,
-        priority = CFG.aimPriority, maxDist = CFG.tgtMaxDist,
-    })
-    Aim.target = t
-    Aim.sticky = t and t.player or nil
-    if not t then
-        Aim.look = nil
-            Aim.alignCharacter(dt, false)
-        return
-    end
-    local cf = cam.CFrame
-    local desired = t.pos - cf.Position
-    if desired.Magnitude < 0.01 then return end
-    desired = desired.Unit
-    if not Aim.look then Aim.look = cf.LookVector end
-    local s = clamp(CFG.aimSpeed, 0.01, 1)
-    local alpha = 1 - (1 - s) ^ (clamp(dt, 0.001, 0.1) * 60)
-    local nl = Aim.look:Lerp(desired, alpha)
-    if nl.Magnitude < 0.001 then nl = desired end
-    Aim.look = nl.Unit
-    Aim.apply()
-    Aim.alignCharacter(dt, true)
-end
 
 -- ------------------------------------------------------------
 -- Círculos de FOV e marcadores de alvo
@@ -1321,37 +1137,19 @@ function Overlay.build()
         outline(f, Color3.fromRGB(0, 0, 0), 1.5)
         return f
     end
-    Overlay.aimCircle, Overlay.aimStroke = circle(UI.accent)
     Overlay.silentCircle, Overlay.silentStroke = circle(Color3.fromRGB(255, 120, 120))
-    Overlay.aimDot = dot(Color3.fromRGB(255, 255, 255))
     Overlay.silentDot = dot(Color3.fromRGB(255, 90, 90))
 end
 
 -- Silent é definido depois; Overlay.update lê Silent.target por referência tardia
 function Overlay.update()
     local center = Targeting.center(CFG.fovCenter)
-    local showA = CFG.aimEnabled and CFG.aimShowFov
-    Overlay.aimCircle.Visible = showA
-    if showA then
-        Overlay.aimCircle.Position = UDim2.fromOffset(center.X, center.Y)
-        local s = CFG.aimFov * 2
-        Overlay.aimCircle.Size = UDim2.fromOffset(s, s)
-        Overlay.aimStroke.Color = Aim.target and LOCK_COLOR or UI.accent
-    end
-    local ad = Overlay.aimDot
-    if CFG.aimEnabled and CFG.aimMarker and Aim.target then
-        ad.Visible = true
-        ad.Position = UDim2.fromOffset(Aim.target.screen.X, Aim.target.screen.Y)
-    else
-        ad.Visible = false
-    end
-
     local showS = CFG.silentEnabled and CFG.silentShowFov
     Overlay.silentCircle.Visible = showS
     if showS then
         Overlay.silentCircle.Position = UDim2.fromOffset(center.X, center.Y)
-        local s = CFG.silentFov * 2
-        Overlay.silentCircle.Size = UDim2.fromOffset(s, s)
+        local size = CFG.silentFov * 2
+        Overlay.silentCircle.Size = UDim2.fromOffset(size, size)
     end
     local sd = Overlay.silentDot
     local st = Overlay.silentTarget and Overlay.silentTarget()
@@ -2709,14 +2507,13 @@ function Hud.update(dt)
     local acc = colorHex(UI.accent)
     local parts = {}
     local function on(name) parts[#parts + 1] = '<font color="' .. acc .. '">' .. name .. '</font>' end
-    if CFG.aimEnabled then on("AIM") end
     if CFG.silentEnabled then on("SILENT") end
     if CFG.trigEnabled then on("TRIGGER") end
     if CFG.espEnabled then on("ESP") end
     if CFG.flyEnabled then on("FLY") end
     if CFG.speedEnabled then on("SPEED") end
     local line = (#parts > 0) and table.concat(parts, "  ") or "SOUSA MODS"
-    local tgt = Aim.target or Silent.target
+    local tgt = Silent.target
     if tgt then
         line = line .. '  |  <font color="#ff5a5a">' .. richSafe(tgt.player.DisplayName) .. '</font>'
     end
@@ -2727,18 +2524,13 @@ end
 -- Loops principais
 -- ------------------------------------------------------------
 local function startLoops()
+    -- Desliga eventuais callbacks de Aimbot deixados por versões anteriores.
     pcall(function() RunService:UnbindFromRenderStep("SousaAim") end)
-    pcall(function() RunService:UnbindFromRenderStep("SousaSilent") end)
     pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
     pcall(function() RunService:UnbindFromRenderStep("SousaBodyAlign") end)
-    RunService:BindToRenderStep("SousaAim", Enum.RenderPriority.Camera.Value + 1,
-        function(dt) safe("aim", Aim.step, dt) end)
+    pcall(function() RunService:UnbindFromRenderStep("SousaSilent") end)
     RunService:BindToRenderStep("SousaSilent", Enum.RenderPriority.Camera.Value + 2,
         function() safe("silent", Silent.step) end)
-    RunService:BindToRenderStep("SousaAimLast", Enum.RenderPriority.Last.Value + 1,
-        function() safe("aim-apply", Aim.apply) end)
-    RunService:BindToRenderStep("SousaBodyAlign", Enum.RenderPriority.Last.Value + 2,
-        function(dt) safe("aim-body-render", Aim.alignCharacter, dt, false) end)
     Janitor.add(function()
         pcall(function() RunService:UnbindFromRenderStep("SousaBodyAlign") end)
         pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
@@ -2751,8 +2543,6 @@ local function startLoops()
         safe("fly", Fly.step, dt)
         safe("trigger", Trig.step)
         safe("flybuttons", Fly.updateButtons)
-        safe("aim-apply2", Aim.apply)
-        safe("aim-body-render2", Aim.alignCharacter, dt, false)
     end)
     Janitor.connect(RunService.Heartbeat, function(dt)
         safe("speed", Move.speedStep, dt)
@@ -2772,7 +2562,6 @@ local function unload()
     Silent.target = nil
     pcall(Fly.stop)
     pcall(Move.speedRestore)
-    pcall(Aim.cleanup)
     pcall(ESP.clear)
     Janitor.clean()
     if type(genv.SousaMods) == "table" and genv.SousaMods.Unload == unload then genv.SousaMods = nil end
@@ -2825,34 +2614,28 @@ local function scannerRow(parent, s, order)
 end
 
 local function buildTabs()
-    -- ===================== AIMBOT =====================
-    local a = UI.newTab("Aimbot")
-    a:Section("Mira por câmera")
-    a:Label("Ligado = a câmera trava em quem estiver dentro do círculo de FOV (um por vez). Se o alvo morrer ou sair do círculo, passa pro próximo que estiver dentro. A trava reescreve a rotação da câmera todo frame, então funciona mesmo com câmera própria do jogo.")
-    a:Toggle({ name = "Ativar Aimbot", flag = "aimEnabled", callback = function(v) if not v then Aim.reset() end end })
-    a:Dropdown({ name = "Parte do corpo", flag = "aimPart", options = { "Head", "Neck", "Chest", "Root", "Closest" } })
-    a:Dropdown({ name = "Prioridade do alvo", flag = "aimPriority", options = { "Crosshair", "Distance", "Health" } })
-    a:Slider({ name = "FOV", flag = "aimFov", min = 20, max = 600, step = 5, suffix = " px" })
-    a:Slider({ name = "Força da trava (1 = instantânea)", flag = "aimSpeed", min = 0.02, max = 1, step = 0.01 })
-    a:Slider({ name = "Predição de movimento", flag = "aimPredict", min = 0, max = 0.4, step = 0.01, suffix = " s" })
-    a:Toggle({ name = "Checar parede (só alvos visíveis)", flag = "aimWallCheck" })
-    a:Toggle({ name = "Travar no alvo (sticky)", flag = "aimSticky" })
-    a:Toggle({ name = "Só mirar com Tool equipada", flag = "aimToolOnly" })
-    a:Toggle({ name = "Sincronizar corpo com a câmera (yaw)", flag = "aimBodyFollow", callback = function(v) if not v then Aim.restoreAutoRotate() end end })
-    a:Toggle({ name = "Acompanhar inclinação da mira (tronco/arma)", flag = "aimBodyPitch", callback = function(v) if not v then Aim.restorePitch() end end })
-    a:Label("O HumanoidRootPart recebe apenas yaw. O pitch vertical é aplicado ao Waist (R15) ou RootJoint (R6), mantendo o corpo inferior ereto.")
-    a:Section("Visual")
-    a:Toggle({ name = "Mostrar círculo de FOV", flag = "aimShowFov" })
-    a:Toggle({ name = "Marcador no alvo", flag = "aimMarker" })
-    a:Dropdown({ name = "Centro do FOV", flag = "fovCenter", options = { "Screen", "Mouse" } })
-    a:Section("Triggerbot")
+    -- ===================== AIMBOT (MANUTENÇÃO) =====================
+    local maintenance = UI.newTab("Aimbot")
+    maintenance:Section("AIMBOT")
+    maintenance:Label("Manutenção", Color3.fromRGB(145, 150, 162))
+    maintenance:Label("Esta função está temporariamente indisponível.", Color3.fromRGB(118, 123, 136))
+    local maintenanceTab = UI.tabs[#UI.tabs]
+    maintenanceTab.maintenance = true
+    maintenanceTab.lbl.TextColor3 = Color3.fromRGB(132, 137, 149)
+    maintenanceTab.btn.BackgroundColor3 = Color3.fromRGB(43, 46, 55)
+    maintenanceTab.btn.BackgroundTransparency = 1
+    maintenanceTab.bar.Visible = false
+
+    -- ===================== TRIGGERBOT =====================
+    local a = UI.newTab("Triggerbot")
+    a:Section("Disparo automático ao passar a mira sobre um alvo")
     a:Toggle({ name = "Ativar Triggerbot", flag = "trigEnabled" })
     a:Slider({ name = "Delay antes do tiro", flag = "trigDelay", min = 0, max = 0.5, step = 0.01, suffix = " s" })
     a:Slider({ name = "Cliques por segundo", flag = "trigRate", min = 1, max = 20, step = 1 })
     a:Slider({ name = "Distância máxima", flag = "trigMaxDist", min = 50, max = 1500, step = 10, suffix = " studs" })
     a:Toggle({ name = "Só com Tool equipada", flag = "trigToolOnly" })
     a:Dropdown({ name = "Método de disparo", flag = "trigMethod", options = { "Tool", "Click" } })
-    a:Section("Filtros de alvo (Aim, Silent e Trigger)")
+    a:Section("Filtros compartilhados com Silent")
     a:Toggle({ name = "Ignorar aliados (mesmo time)", flag = "tgtTeamCheck" })
     a:Toggle({ name = "Ignorar quem tem ForceField", flag = "tgtIgnoreFF" })
     a:Toggle({ name = "Ignorar amigos do Roblox", flag = "tgtIgnoreFriends" })
@@ -2867,6 +2650,7 @@ local function buildTabs()
     s:Toggle({ name = "Ativar Silent Aim", flag = "silentEnabled", callback = function(v) if v then Silent.onEnabled() end end })
     s:Dropdown({ name = "Parte do corpo", flag = "silentPart", options = { "Head", "Neck", "Chest", "Root", "Closest" } })
     s:Slider({ name = "FOV", flag = "silentFov", min = 20, max = 800, step = 10, suffix = " px" })
+    s:Dropdown({ name = "Centro do FOV", flag = "fovCenter", options = { "Screen", "Mouse" } })
     s:Slider({ name = "Chance de acerto", flag = "silentHitChance", min = 1, max = 100, step = 1, suffix = "%" })
     s:Slider({ name = "Predição de movimento", flag = "silentPredict", min = 0, max = 0.4, step = 0.01, suffix = " s" })
     s:Toggle({ name = "Checar parede", flag = "silentWallCheck" })
@@ -3051,7 +2835,7 @@ buildTabs()
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
-UI.notify("Sousa Mods v" .. VERSION, "Carregado. A interface agora permite ajustar escala, bolha e cor; câmera e corpo usam o mesmo vetor de mira.", 5, true)
+UI.notify("Sousa Mods v" .. VERSION, "Carregado. Aimbot removido; Silent, ESP, Triggerbot e demais funções permanecem.", 5, true)
 
 end
 
