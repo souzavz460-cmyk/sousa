@@ -1,14 +1,14 @@
 --[[
-    SOUSA MODS v1.6  (Luau, executor)
+    SOUSA MODS v1.7  (Luau, executor)
     Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
     frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
-    alinhamento visual da câmera, yaw do personagem e pitch do tronco por Motor6D, fly híbrido, speed avançado e Silent com
+    sincronização da câmera com o yaw do personagem e pitch do tronco por Motor6D, fly híbrido, speed avançado e Silent com
     Namecall como modo padrão, mais alternativa experimental por hookfunction.
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
     · Aimbot por câmera: só um toggle no menu (sempre ativo), trava em quem estiver no
       círculo de FOV; wall check, sticky, predição, prioridade, parte "Closest", FOV tela/mouse;
-      alinha o HumanoidRootPart apenas no yaw e o tronco/arma no pitch, sem inclinar o corpo inferior
+      alinha o HumanoidRootPart e a câmera pelo mesmo vetor de mira (yaw); aplica o pitch no tronco por Motor6D
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
     · Triggerbot, Silent Aim (FireServer / Raycast / FindPartOnRay / Mouse.Hit),
       com aprendizado inicial de remote e seleção manual pelo Scanner
@@ -69,7 +69,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.4"
+local VERSION = "1.7"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -1123,7 +1123,6 @@ local Aim = {
     target = nil,
     sticky = nil,
     look = nil,
-    bodyLook = nil,
     savedAutoRotate = true,
     autoRotateHumanoid = nil,
     lastChar = nil,
@@ -1163,14 +1162,12 @@ function Aim.reset()
     Aim.target = nil
     Aim.sticky = nil
     Aim.look = nil
-    Aim.bodyLook = nil
     Aim.restoreAutoRotate()
 end
 
 function Aim.cleanup()
     Aim.restoreAutoRotate()
     Aim.lastChar = nil
-    Aim.bodyLook = nil
 end
 
 local function findUpperBodyJoint(char)
@@ -1183,22 +1180,7 @@ local function findUpperBodyJoint(char)
     return nil
 end
 
-local function weaponOrigin(char, root)
-    local tool = equippedTool()
-    if not tool then return root.Position end
-    local handle = tool:FindFirstChild("Handle", true)
-    if not (handle and handle:IsA("BasePart")) then return root.Position end
-    local muzzleNames = { "Muzzle", "MuzzleAttachment", "FirePoint", "BarrelAttachment", "Tip" }
-    for i = 1, #muzzleNames do
-        local muzzle = handle:FindFirstChild(muzzleNames[i], true)
-        if muzzle and muzzle:IsA("Attachment") then
-            return muzzle.WorldPosition
-        end
-    end
-    return handle.Position
-end
-
-function Aim.applyUpperBodyPitch(char, root, targetPos)
+function Aim.applyUpperBodyPitch(char, root)
     if not CFG.aimBodyPitch then
         Aim.restorePitch()
         return
@@ -1209,16 +1191,15 @@ function Aim.applyUpperBodyPitch(char, root, targetPos)
         return
     end
 
-    local origin = weaponOrigin(char, root)
-    local toTarget = targetPos - origin
-    if toTarget.Magnitude < 0.01 then
+    -- Usa o mesmo vetor mundial já suavizado que é aplicado à câmera.
+    -- Não recalcula a direção a partir do muzzle/HRP, pois isso criava
+    -- uma segunda linha de mira com paralaxe e deixava câmera e corpo divergentes.
+    local look = Aim.look
+    if not look or look.Magnitude < 0.001 then
         Aim.restorePitch()
         return
     end
-
-    -- Converte a direção do disparo para o espaço do personagem. O tronco recebe
-    -- somente pitch; nenhum pitch é aplicado ao HumanoidRootPart.
-    local localDir = root.CFrame:VectorToObjectSpace(toTarget.Unit)
+    local localDir = root.CFrame:VectorToObjectSpace(look.Unit)
     local pitch = math.atan2(localDir.Y, -localDir.Z)
     pitch = clamp(pitch, math.rad(-60), math.rad(60))
 
@@ -1232,35 +1213,32 @@ function Aim.applyUpperBodyPitch(char, root, targetPos)
         base = joint.Transform
     end
 
-    -- O offset é aditivo sobre o Transform da animação atual. O Animator pode
-    -- continuar animando normalmente; reaplicamos o pitch no fim do frame.
+    -- Mantém a animação como base e aplica somente a inclinação vertical.
     local applied = base * CFrame.Angles(pitch, 0, 0)
     joint.Transform = applied
     Aim.pitchRecord = { joint = joint, base = base, applied = applied }
 end
 
--- Sincroniza o yaw do personagem com o ponto selecionado, usando a origem do
--- personagem/arma para reduzir paralaxe da câmera em terceira pessoa.
--- O CFrame é reconstruído com a posição atual e direção horizontal apenas.
+-- Corpo e câmera usam exatamente Aim.look. Assim, quando o jogador e o alvo
+-- se deslocam, não há uma segunda direção calculada a partir de outro ponto
+-- (Handle/muzzle) que possa girar o corpo para um lado diferente da câmera.
 function Aim.alignCharacter(dt, advanceSmoothing)
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local root = char and char:FindFirstChild("HumanoidRootPart")
-    local target = Aim.target
 
     if char ~= Aim.lastChar then
         Aim.restoreAutoRotate()
         Aim.lastChar = char
-        Aim.bodyLook = nil
     end
 
-    local shouldAlign = Aim.look ~= nil and target ~= nil and target.pos ~= nil
+    local look = Aim.look
+    local shouldAlign = look ~= nil and look.Magnitude > 0.001
         and CFG.aimBodyFollow and not CFG.flyEnabled
         and hum ~= nil and root ~= nil and root:IsA("BasePart")
         and hum.Health > 0 and not root.Anchored
 
     if not shouldAlign then
-        Aim.bodyLook = nil
         Aim.restoreAutoRotate()
         return
     end
@@ -1272,27 +1250,14 @@ function Aim.alignCharacter(dt, advanceSmoothing)
     end
     pcall(function() hum.AutoRotate = false end)
 
-    local origin = weaponOrigin(char, root)
-    local toTarget = target.pos - origin
-    local flat = Vector3.new(toTarget.X, 0, toTarget.Z)
+    -- Projeta o mesmo Aim.look no plano XZ. O HRP recebe apenas yaw, nunca pitch.
+    local flat = Vector3.new(look.X, 0, look.Z)
     if flat.Magnitude < 0.001 then return end
-    local desiredFlat = flat.Unit
-
-    if Aim.bodyLook == nil then
-        Aim.bodyLook = desiredFlat
-    elseif advanceSmoothing ~= false then
-        local speed = clamp(CFG.aimSpeed, 0.01, 1)
-        local delta = clamp(dt or (1 / 60), 0.001, 0.1)
-        local alpha = 1 - (1 - speed) ^ (delta * 60)
-        local blended = Aim.bodyLook:Lerp(desiredFlat, alpha)
-        Aim.bodyLook = (blended.Magnitude > 0.001) and blended.Unit or desiredFlat
-    end
-
     local pos = root.Position
-    local yawOnly = CFrame.lookAt(pos, pos + Aim.bodyLook, Vector3.yAxis)
-    -- Atualiza só a rotação. Não zera AssemblyLinearVelocity nem altera a posição.
-    root.CFrame = yawOnly
-    Aim.applyUpperBodyPitch(char, root, target.pos)
+    root.CFrame = CFrame.lookAt(pos, pos + flat.Unit, Vector3.yAxis)
+
+    -- Como o HRP já está alinhado ao yaw, o Motor6D recebe apenas o pitch.
+    Aim.applyUpperBodyPitch(char, root)
 end
 
 -- Aplica a direção suavizada à câmera. O pitch da câmera permanece na câmera.
@@ -1322,8 +1287,7 @@ function Aim.step(dt)
     Aim.sticky = t and t.player or nil
     if not t then
         Aim.look = nil
-        Aim.bodyLook = nil
-        Aim.alignCharacter(dt, false)
+            Aim.alignCharacter(dt, false)
         return
     end
     local cf = cam.CFrame
@@ -3087,7 +3051,7 @@ buildTabs()
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
-UI.notify("Sousa Mods v" .. VERSION, "Carregado. A interface agora permite ajustar escala, bolha e cor; o corpo acompanha o yaw final da câmera.", 5, true)
+UI.notify("Sousa Mods v" .. VERSION, "Carregado. A interface agora permite ajustar escala, bolha e cor; câmera e corpo usam o mesmo vetor de mira.", 5, true)
 
 end
 
@@ -3095,6 +3059,4 @@ local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
 if not ok then fatal(err) end
-
-
 
