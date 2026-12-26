@@ -1,3 +1,4 @@
+-- SousaMods v1.13 | otimização do ciclo de atualização da ESP (45 Hz)
 --[[
     SOUSA MODS v1.12  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
@@ -1830,7 +1831,9 @@ pcall(function() Silent.mouse = LocalPlayer:GetMouse() end)
 -- ============================================================
 -- ESP (frames na tela: funciona em qualquer executor, sem Drawing API)
 -- ============================================================
-local ESP = { objs = {}, active = false }
+-- A ESP atualiza em frequência limitada para evitar trabalho pesado em todo frame.
+-- 45 Hz mantém o overlay responsivo e reduz picos de processamento em servidores cheios.
+local ESP = { objs = {}, active = false, lastUpdate = 0, updateInterval = 1 / 45 }
 do
     local R15 = {
         { "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
@@ -2139,6 +2142,10 @@ do
             return
         end
         ESP.active = true
+        local now = os.clock()
+        if now - ESP.lastUpdate < ESP.updateInterval then return end
+        ESP.lastUpdate = now
+
         local cam = Workspace.CurrentCamera
         if not cam then return end
         local camPos = cam.CFrame.Position
@@ -3050,3 +3057,6 @@ local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
 if not ok then fatal(err) end
+
+Study 
+
