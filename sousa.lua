@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.3  (Luau, executor)
+    SOUSA MODS v1.4  (Luau, executor)
     Rebrand e evolução do antigo "ZeroHub v6": mesma base (silent calculado 1x por
     frame, hooks só leem o cache, aimbot que gruda mesmo com câmera própria do jogo),
     mais alinhamento câmera+personagem, fly híbrido, speed avançado e Silent com
@@ -69,7 +69,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.3"
+local VERSION = "1.4"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -152,7 +152,7 @@ local DEFAULTS = {
     -- aimbot (câmera)
     aimEnabled = false, aimPart = "Head", aimPriority = "Crosshair",
     aimFov = 150, aimSpeed = 0.6, aimPredict = 0, aimWallCheck = true, aimSticky = true,
-    aimToolOnly = false, aimShowFov = true, aimMarker = true, aimAlignChar = true,
+    aimToolOnly = false, aimShowFov = true, aimMarker = true, aimBodyFollow = true,
     -- triggerbot
     trigEnabled = false, trigDelay = 0.05, trigRate = 8, trigMaxDist = 600,
     trigToolOnly = true, trigMethod = "Tool",
@@ -1119,65 +1119,97 @@ end
 -- ============================================================
 -- Aimbot (câmera: sempre ativo quando ligado no menu), FOV, marcadores e Triggerbot
 -- ============================================================
-local Aim = { target = nil, sticky = nil, look = nil, autoRotateOff = false, savedAutoRotate = true, lastChar = nil }
+local Aim = {
+    target = nil,
+    sticky = nil,
+    look = nil,
+    autoRotateOff = false,
+    savedAutoRotate = true,
+    autoRotateHumanoid = nil,
+    lastChar = nil,
+}
 local Overlay = {}
 local Trig = { since = nil, last = 0, vim = nil, vimTried = false }
 local LOCK_COLOR = Color3.fromRGB(255, 70, 70)
+
+-- Restaura exatamente o Humanoid cujo AutoRotate foi alterado. Guardar a instância
+-- evita tentar restaurar o Humanoid novo depois de um respawn.
+function Aim.restoreAutoRotate()
+    local hum = Aim.autoRotateHumanoid
+    if hum then
+        pcall(function()
+            if hum.Parent then
+                hum.AutoRotate = (Aim.savedAutoRotate ~= false)
+            end
+        end)
+    end
+    Aim.autoRotateHumanoid = nil
+    Aim.autoRotateOff = false
+end
 
 function Aim.reset()
     Aim.target = nil
     Aim.sticky = nil
     Aim.look = nil
+    Aim.restoreAutoRotate()
 end
 
--- restaura o giro automático do personagem, se esta função o desligou
 function Aim.cleanup()
-    if Aim.autoRotateOff then
-        local char = LocalPlayer.Character
-        local hum = char and char:FindFirstChildOfClass("Humanoid")
-        if hum then pcall(function() hum.AutoRotate = (Aim.savedAutoRotate ~= false) end) end
-    end
-    Aim.autoRotateOff = false
+    Aim.restoreAutoRotate()
     Aim.lastChar = nil
 end
 
--- Alinha o corpo com a direção HORIZONTAL que a câmera realmente está usando.
--- Separar esta etapa permite reaplicá-la depois da simulação física sem alterar o pitch do avatar.
+-- Sincroniza o yaw do HumanoidRootPart com a MESMA direção usada pelo aimbot
+-- para apontar a câmera. O AutoRotate é reafirmado a cada atualização porque
+-- alguns controladores de personagem o reativam durante a partida.
 function Aim.alignCharacter()
     local char = LocalPlayer.Character
-    if char ~= Aim.lastChar then
-        Aim.lastChar = char
-        Aim.autoRotateOff = false
-    end
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local root = char and (char:FindFirstChild("HumanoidRootPart") or char.PrimaryPart
         or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
     local cam = Workspace.CurrentCamera
-    local activeLook = Aim.look ~= nil and cam ~= nil
-    local shouldAlign = activeLook and CFG.aimAlignChar and not CFG.flyEnabled
-        and hum ~= nil and root ~= nil and root:IsA("BasePart") and hum.Health > 0
 
-    if shouldAlign then
-        if not Aim.autoRotateOff then
-            Aim.savedAutoRotate = hum.AutoRotate
-            hum.AutoRotate = false
-            Aim.autoRotateOff = true
-        end
-        -- Usa o LookVector final da câmera (após o script de câmera do jogo), não um vetor antigo.
-        local cameraLook = cam.CFrame.LookVector
-        local flat = Vector3.new(cameraLook.X, 0, cameraLook.Z)
-        if flat.Magnitude > 0.001 then
-            local pos = root.Position
-            root.CFrame = CFrame.lookAt(pos, pos + flat.Unit, Vector3.new(0, 1, 0))
-        end
-    elseif Aim.autoRotateOff then
-        if hum then pcall(function() hum.AutoRotate = (Aim.savedAutoRotate ~= false) end) end
-        Aim.autoRotateOff = false
+    if char ~= Aim.lastChar then
+        Aim.restoreAutoRotate()
+        Aim.lastChar = char
+    end
+
+    local shouldAlign = Aim.look ~= nil and cam ~= nil and CFG.aimBodyFollow
+        and not CFG.flyEnabled and hum ~= nil and root ~= nil
+        and root:IsA("BasePart") and hum.Health > 0 and not root.Anchored
+
+    if not shouldAlign then
+        Aim.restoreAutoRotate()
+        return
+    end
+
+    if Aim.autoRotateHumanoid ~= hum then
+        Aim.restoreAutoRotate()
+        Aim.autoRotateHumanoid = hum
+        Aim.savedAutoRotate = hum.AutoRotate
+        Aim.autoRotateOff = true
+    end
+
+    -- Reafirma a desativação enquanto a mira estiver ativa para evitar disputa
+    -- com o giro automático do Humanoid.
+    pcall(function() hum.AutoRotate = false end)
+
+    -- Aim.look é a direção final suavizada que também será aplicada à câmera.
+    -- Assim, corpo e câmera usam a mesma direção, sem depender de um CFrame antigo.
+    local cameraLook = Aim.look
+    local flat = Vector3.new(cameraLook.X, 0, cameraLook.Z)
+    if flat.Magnitude > 0.001 then
+        local pos = root.Position
+        local desiredRoot = CFrame.lookAt(pos, pos + flat.Unit, Vector3.new(0, 1, 0))
+        root.CFrame = desiredRoot
+        -- Remove apenas a rotação física residual; não altera a velocidade linear.
+        pcall(function()
+            root.AssemblyAngularVelocity = Vector3.zero
+        end)
     end
 end
 
--- Aplica a mira à câmera e imediatamente sincroniza o yaw do personagem.
--- O mesmo alinhamento do corpo também é repetido no Heartbeat para resistir à física do jogo.
+-- Aplica a mesma direção suavizada à câmera e ao corpo.
 function Aim.apply()
     local look = Aim.look
     local cam = Workspace.CurrentCamera
@@ -1185,7 +1217,6 @@ function Aim.apply()
         local p = cam.CFrame.Position
         cam.CFrame = CFrame.lookAt(p, p + look)
     end
-    Aim.alignCharacter()
 end
 
 -- passo do aimbot: trava em quem estiver dentro do círculo de FOV (um por vez); se o alvo morrer ou
@@ -2585,7 +2616,6 @@ function Config.load()
             local raw = data[k]
             if k == "silentHookMethod" and raw == "Função" then raw = "Namecall" end
             if k == "espTeams" and raw == false then raw = true end
-            if k == "aimAlignChar" and raw == nil then raw = true end
             if k == "espMaxDist" and raw == 1500 then raw = 5000 end
             local v = decodeValue(def, raw)
             if v ~= nil then
@@ -2648,13 +2678,17 @@ local function startLoops()
     pcall(function() RunService:UnbindFromRenderStep("SousaAim") end)
     pcall(function() RunService:UnbindFromRenderStep("SousaSilent") end)
     pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
+    pcall(function() RunService:UnbindFromRenderStep("SousaBodyAlign") end)
     RunService:BindToRenderStep("SousaAim", Enum.RenderPriority.Camera.Value + 1,
         function(dt) safe("aim", Aim.step, dt) end)
     RunService:BindToRenderStep("SousaSilent", Enum.RenderPriority.Camera.Value + 2,
         function() safe("silent", Silent.step) end)
     RunService:BindToRenderStep("SousaAimLast", Enum.RenderPriority.Last.Value + 1,
         function() safe("aim-apply", Aim.apply) end)
+    RunService:BindToRenderStep("SousaBodyAlign", Enum.RenderPriority.Last.Value + 2,
+        function() safe("aim-body-render", Aim.alignCharacter) end)
     Janitor.add(function()
+        pcall(function() RunService:UnbindFromRenderStep("SousaBodyAlign") end)
         pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
         pcall(function() RunService:UnbindFromRenderStep("SousaAim") end)
         pcall(function() RunService:UnbindFromRenderStep("SousaSilent") end)
@@ -2752,8 +2786,8 @@ local function buildTabs()
     a:Toggle({ name = "Checar parede (só alvos visíveis)", flag = "aimWallCheck" })
     a:Toggle({ name = "Travar no alvo (sticky)", flag = "aimSticky" })
     a:Toggle({ name = "Só mirar com Tool equipada", flag = "aimToolOnly" })
-    a:Toggle({ name = "Alinhar corpo com a câmera (yaw)", flag = "aimAlignChar" })
-    a:Label("Com esta opção ativa, a câmera aponta para o alvo e o personagem acompanha a mesma direção horizontal. O alinhamento é reaplicado durante o frame e após a física; o avatar não inclina o tronco para cima/baixo.")
+    a:Toggle({ name = "Sincronizar corpo com a câmera", flag = "aimBodyFollow", callback = function(v) if not v then Aim.restoreAutoRotate() end end })
+    a:Label("Ativo: o corpo acompanha a mesma direção horizontal usada pela câmera. O alinhamento é reafirmado no fim do frame e após a física; não força a inclinação vertical do avatar.")
     a:Section("Visual")
     a:Toggle({ name = "Mostrar círculo de FOV", flag = "aimShowFov" })
     a:Toggle({ name = "Marcador no alvo", flag = "aimMarker" })
