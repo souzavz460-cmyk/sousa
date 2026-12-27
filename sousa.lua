@@ -1,10 +1,10 @@
 --[[
-    SOUSA MODS v1.15  (Luau, executor)
+    SOUSA MODS v1.16  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
     Correções herdadas: fallback de rigs, isolamento por jogador, alcance ilimitado e
     busca de visibilidade sem limite fixo de seis candidatos.
-    Novidades 1.15: assistente de proporção/tela esticada com cálculo e cópia de resolução;
-    refinamento visual de abas, títulos de seção e cartões informativos.
+    Novidades 1.16: box da ESP calculada apenas com partes corporais (acessórios excluídos),
+    limites contra caixas gigantes e modo Wide por FOV na aba Tela (sem copiar resolução).
     Novidades 1.13: botão de Diagnóstico de jogadores na aba Scanner (mostra, pra cada
     jogador do servidor, se a ESP esconde ou o Silent ignora e por quê: sem char/root,
     time, amigo, forcefield ou distância) e polish visual (gradientes na janela e nos cards).
@@ -148,7 +148,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.15"
+local VERSION = "1.16"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -235,6 +235,7 @@ function Janitor.clean()
     end
 end
 
+
 -- executa uma função protegida; erro repetido só avisa a cada 8 s
 local errLast = {}
 local function safe(tag, fn, ...)
@@ -280,7 +281,7 @@ local DEFAULTS = {
     -- scanner
     scannerCapture = false, scannerLog = false,
     -- interface
-    menuKey = "RightShift", hud = true, notifications = true, fps120 = false, screenAspect = "4:3",
+    menuKey = "RightShift", hud = true, notifications = true, fps120 = false, screenStretchEnabled = false, screenStretchFov = 100,
     accent = Color3.fromRGB(0, 224, 150), moveButtons = false,
     uiScale = 1.0, uiBubbleSize = 46, uiShowBubble = true,
 }
@@ -288,6 +289,50 @@ local CFG = {}
 for k, v in pairs(DEFAULTS) do CFG[k] = v end
 -- chaves que não vão para o arquivo de config
 local NOSAVE = { moveButtons = true }
+
+-- Efeito Wide dentro do Roblox: altera o FOV da câmera e restaura o valor
+-- original ao desligar, trocar de câmera ou descarregar. Não deforma pixels.
+local ScreenStretch = { enabled = false, states = setmetatable({}, { __mode = "k" }) }
+function ScreenStretch.apply()
+    if not ScreenStretch.enabled then return false end
+    local cam = Workspace.CurrentCamera
+    if not cam then return false end
+    if not ScreenStretch.states[cam] then
+        ScreenStretch.states[cam] = { fov = cam.FieldOfView }
+    end
+    local target = clamp(tonumber(CFG.screenStretchFov) or 100, 70, 120)
+    local ok = pcall(function() cam.FieldOfView = target end)
+    return ok
+end
+function ScreenStretch.restoreStored()
+    for cam, state in pairs(ScreenStretch.states) do
+        pcall(function()
+            if cam and cam.Parent then cam.FieldOfView = state.fov end
+        end)
+    end
+    ScreenStretch.states = setmetatable({}, { __mode = "k" })
+end
+function ScreenStretch.setEnabled(enabled)
+    ScreenStretch.enabled = enabled and true or false
+    if ScreenStretch.enabled then
+        local ok = ScreenStretch.apply()
+        return ok, ok and "Efeito Wide ativado." or "Câmera indisponível para aplicar o efeito."
+    end
+    ScreenStretch.restoreStored()
+    return true, "FOV original restaurado."
+end
+function ScreenStretch.setFov(value)
+    CFG.screenStretchFov = clamp(tonumber(value) or 100, 70, 120)
+    if ScreenStretch.enabled then return ScreenStretch.apply() end
+    return true
+end
+Janitor.connect(Workspace:GetPropertyChangedSignal("CurrentCamera"), function()
+    if ScreenStretch.enabled then
+        ScreenStretch.restoreStored()
+        ScreenStretch.apply()
+    end
+end)
+
 
 -- ============================================================
 -- Helpers compartilhados
@@ -2026,71 +2071,109 @@ do
         if o.hl then o.hl.Enabled = false end
     end
 
-    local function screenBounds(char, root, cam)
-        local boxCF, boxSize
-        local ok = pcall(function()
-            boxCF, boxSize = char:GetBoundingBox()
-        end)
-        if not ok or typeof(boxCF) ~= "CFrame" or typeof(boxSize) ~= "Vector3" then
-            boxCF, boxSize = root.CFrame, root.Size + Vector3.new(0, 4, 0)
+    local BODY_NAMES = {
+        "HumanoidRootPart", "Head", "UpperTorso", "LowerTorso", "Torso",
+        "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
+        "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot",
+        "Left Arm", "Right Arm", "Left Leg", "Right Leg",
+    }
+
+    local function isBodyPart(part, char)
+        if not part or not part:IsA("BasePart") then return false end
+        local ancestor = part.Parent
+        while ancestor and ancestor ~= char do
+            if ancestor:IsA("Accessory") or ancestor:IsA("Tool") then return false end
+            ancestor = ancestor.Parent
         end
-        local half = boxSize * 0.5
+        return ancestor == char
+    end
+
+    local function screenBounds(char, hum, root, cam)
+        local viewport = cam.ViewportSize
+        local rootPoint = cam:WorldToViewportPoint(root.Position)
+        if rootPoint.Z <= 0 then return nil end
+
         local minX, minY = math.huge, math.huge
         local maxX, maxY = -math.huge, -math.huge
-        local front = 0
-        for mask = 0, 7 do
-            local offset = Vector3.new(
-                (mask % 2 == 0) and -half.X or half.X,
-                (math.floor(mask / 2) % 2 == 0) and -half.Y or half.Y,
-                (math.floor(mask / 4) % 2 == 0) and -half.Z or half.Z
+        local projectedCorners = 0
+        local seenParts = {}
+
+        local function includePart(part)
+            if not isBodyPart(part, char) or seenParts[part] then return end
+            seenParts[part] = true
+            -- Um acessório/mesh corporal fora do padrão não pode criar uma box
+            -- de centenas de studs; cada dimensão do segmento é limitada.
+            local size = part.Size
+            local half = Vector3.new(
+                clamp(size.X, 0.15, 3.5) * 0.5,
+                clamp(size.Y, 0.15, 3.5) * 0.5,
+                clamp(size.Z, 0.15, 3.5) * 0.5
             )
-            local world = boxCF:PointToWorldSpace(offset)
-            local point = cam:WorldToViewportPoint(world)
-            if point.Z > 0 then
-                front = front + 1
-                minX, minY = math.min(minX, point.X), math.min(minY, point.Y)
-                maxX, maxY = math.max(maxX, point.X), math.max(maxY, point.Y)
+            for mask = 0, 7 do
+                local offset = Vector3.new(
+                    (mask % 2 == 0) and -half.X or half.X,
+                    (math.floor(mask / 2) % 2 == 0) and -half.Y or half.Y,
+                    (math.floor(mask / 4) % 2 == 0) and -half.Z or half.Z
+                )
+                local world = part.CFrame:PointToWorldSpace(offset)
+                local point = cam:WorldToViewportPoint(world)
+                if point.Z > 0.1 then
+                    projectedCorners = projectedCorners + 1
+                    minX, minY = math.min(minX, point.X), math.min(minY, point.Y)
+                    maxX, maxY = math.max(maxX, point.X), math.max(maxY, point.Y)
+                end
             end
         end
-        local viewport = cam.ViewportSize
 
-        local function fallbackBounds()
-            local projected = cam:WorldToViewportPoint(root.Position)
-            if projected.Z <= 0 or projected.X < 0 or projected.X > viewport.X
-                or projected.Y < 0 or projected.Y > viewport.Y then
-                return nil
-            end
-            local fov = math.max(1, cam.FieldOfView)
+        -- Usa exclusivamente partes corporais nomeadas. GetBoundingBox() foi
+        -- removido porque incluía Handles de acessórios e produzia caixas enormes.
+        for i = 1, #BODY_NAMES do
+            local part = char:FindFirstChild(BODY_NAMES[i], true)
+            if part then includePart(part) end
+        end
+        if not seenParts[root] then includePart(root) end
+
+        -- Fallback para rigs sem nomes R6/R15 reconhecidos, baseado apenas no root.
+        if projectedCorners < 4 then
+            local fov = clamp(cam.FieldOfView, 1, 120)
             local focal = viewport.Y / (2 * math.tan(math.rad(fov) * 0.5))
-            local scale = focal / math.max(projected.Z, 0.1)
-            local width = clamp(boxSize.X * scale, 8, viewport.X)
-            local height = clamp(boxSize.Y * scale, 12, viewport.Y * 2)
-            local left = clamp(projected.X - width * 0.5, 0, viewport.X)
-            local top = clamp(projected.Y - height * 0.72, 0, viewport.Y)
-            local right = clamp(projected.X + width * 0.5, 0, viewport.X)
-            local bottom = clamp(projected.Y + height * 0.28, 0, viewport.Y)
-            if right - left < 4 or bottom - top < 4 then return nil end
-            return left, top, right - left, bottom - top
+            local depth = math.max(rootPoint.Z, 1)
+            local scale = focal / depth
+            local worldHeight = clamp((hum and (hum.HipHeight * 2 + root.Size.Y)) or 5, 4, 8)
+            local worldWidth = clamp(root.Size.X + 1.25, 1.75, 3.5)
+            local width = clamp(worldWidth * scale, 8, viewport.X * 0.55)
+            local height = clamp(worldHeight * scale, 12, viewport.Y * 0.9)
+            minX, maxX = rootPoint.X - width * 0.5, rootPoint.X + width * 0.5
+            minY, maxY = rootPoint.Y - height * 0.62, rootPoint.Y + height * 0.38
         end
 
-        -- Se a câmera atravessa o volume do avatar, os oito cantos podem ficar
-        -- atrás do plano de projeção. Usa o root e o tamanho real como fallback.
-        if front == 0 then return fallbackBounds() end
-        -- Recorta caixas que cruzam a tela sem descartar avatares próximos.
-        if maxX < 0 or minX > viewport.X or maxY < 0 or minY > viewport.Y then
-            return nil
-        end
+        if minX == math.huge or maxX == -math.huge then return nil end
+        if maxX < 0 or minX > viewport.X or maxY < 0 or minY > viewport.Y then return nil end
+
+        local cx, cy = (minX + maxX) * 0.5, (minY + maxY) * 0.5
+        local width = maxX - minX
+        local height = maxY - minY
+        if width < 4 or height < 4 then return nil end
+
+        -- Limite absoluto para impedir que um avatar perto da câmera ou um rig
+        -- irregular cubra praticamente a tela inteira.
+        local maxWidth, maxHeight = viewport.X * 0.55, viewport.Y * 0.9
+        local scale = math.min(1, maxWidth / width, maxHeight / height)
+        width, height = width * scale, height * scale
+        minX, maxX = cx - width * 0.5, cx + width * 0.5
+        minY, maxY = cy - height * 0.5, cy + height * 0.5
+
         minX = clamp(minX, 0, viewport.X)
         maxX = clamp(maxX, 0, viewport.X)
         minY = clamp(minY, 0, viewport.Y)
         maxY = clamp(maxY, 0, viewport.Y)
-        local width, height = maxX - minX, maxY - minY
-        if width < 4 or height < 4 then return fallbackBounds() end
+        width, height = maxX - minX, maxY - minY
+        if width < 4 or height < 4 then return nil end
         return minX, minY, width, height
     end
 
     local function draw(o, plr, char, hum, root, cam, camPos, dist, vs)
-        local x, y, w, h = screenBounds(char, root, cam)
+        local x, y, w, h = screenBounds(char, hum, root, cam)
         if not x then hide(o) return end
         local cx = x + w * 0.5
         o.shown = true
@@ -2876,6 +2959,7 @@ local function unload()
     pcall(Fly.stop)
     pcall(Move.speedRestore)
     pcall(FPSControl.restore)
+    pcall(ScreenStretch.setEnabled, false)
     pcall(ESP.clear)
     Janitor.clean()
     if type(genv.SousaMods) == "table" and genv.SousaMods.Unload == unload then genv.SousaMods = nil end
@@ -3135,42 +3219,19 @@ local function buildTabs()
         end
     end })
     screen:Label("Este controle define o teto de FPS quando o executor oferece setfpscap. Ele não garante 120 FPS: o resultado depende do aparelho, da GPU, da CPU e do próprio jogo.")
-    screen:Section("Tela esticada")
-    screen:Label("Escolha uma proporção de renderização. O assistente calcula a largura correspondente à altura atual e permite copiar a resolução para configurar no sistema do aparelho/monitor.")
-    local aspectRatios = { ["4:3"] = 4 / 3, ["5:4"] = 5 / 4, ["16:10"] = 16 / 10, ["16:9"] = 16 / 9 }
-    local function getStretchResolution()
-        local cam = Workspace.CurrentCamera
-        local viewport = (cam and cam.ViewportSize) or Vector2.new(1920, 1080)
-        local h = math.max(1, math.floor(viewport.Y + 0.5))
-        local ratioName = aspectRatios[CFG.screenAspect] and CFG.screenAspect or "4:3"
-        local w = math.max(1, math.floor(h * aspectRatios[ratioName] + 0.5))
-        return w, h, ratioName, math.floor(viewport.X + 0.5)
-    end
-    local aspectStatus = screen:Label("")
-    local function refreshAspectStatus()
-        local w, h, ratioName, currentW = getStretchResolution()
-        aspectStatus.set(string.format("Proporção selecionada: %s\nViewport atual: %d x %d\nResolução de render sugerida: %d x %d\n\nA aplicação do esticamento é feita pelo sistema do aparelho/monitor, não pelo script.",
-            ratioName, currentW, h, w, h))
-    end
-    screen:Dropdown({ name = "Proporção de renderização", flag = "screenAspect",
-        options = { "4:3", "5:4", "16:10", "16:9" }, callback = function() refreshAspectStatus() end })
-    refreshAspectStatus()
-    screen:Button({ name = "Copiar resolução sugerida", callback = function()
-        local w, h, ratioName = getStretchResolution()
-        local resolution = string.format("%d x %d", w, h)
-        local clip = setclipboard or toclipboard
-        if Cap.clipboard and type(clip) == "function" then
-            local ok = pcall(clip, string.format("%dx%d", w, h))
-            if ok then
-                UI.notify("Tela esticada", resolution .. " copiado. Ative o escalonamento para tela cheia nas configurações de exibição do aparelho/monitor.", 6, true)
-            else
-                UI.notify("Tela esticada", "Resolução calculada: " .. resolution .. ". O clipboard falhou neste executor.", 6, true)
-            end
-        else
-            UI.notify("Tela esticada", "Resolução sugerida para " .. ratioName .. ": " .. resolution .. ". Seu executor não oferece clipboard.", 6, true)
+    screen:Section("Tela esticada / Wide")
+    screen:Toggle({ name = "Ativar efeito tela Wide", flag = "screenStretchEnabled", callback = function(enabled)
+        local ok, message = ScreenStretch.setEnabled(enabled)
+        UI.notify("Tela Wide", message, 4, true)
+        if not ok and enabled then
+            task.defer(function()
+                if UI.controls.screenStretchEnabled then UI.controls.screenStretchEnabled.set(false, true) end
+            end)
         end
     end })
-    screen:Label("Importante: Luau/Roblox não expõe uma API suportada para mudar a resolução física ou forçar o GPU scaling. Este assistente calcula e copia a resolução de render; para ver a imagem realmente esticada, aplique a resolução e o modo 'Full screen stretch' nas configurações do dispositivo, monitor ou painel gráfico, quando disponíveis. Não alteramos FieldOfView nem CFrame da câmera.")
+    screen:Slider({ name = "Intensidade Wide (FOV)", flag = "screenStretchFov", min = 70, max = 120, step = 1, suffix = "°",
+        callback = function(value) ScreenStretch.setFov(value) end })
+    screen:Label("Sem copiar resolução: o botão aplica o efeito diretamente na câmera. Ele amplia o campo de visão (efeito Wide) e restaura o FOV original ao desligar. Limitação do Roblox: scripts Luau não conseguem deformar horizontalmente os pixels do jogo nem forçar o escalonamento físico 4:3; isso só pode ser feito pelo sistema/GPU do aparelho.")
 
     -- ===================== CONFIG =====================
     local cf = UI.newTab("Config")
@@ -3195,30 +3256,30 @@ local function buildTabs()
 end
 
 -- ===================== INICIALIZAÇÃO =====================
-bootStatus("SOUSA MODS v1.15 - criando interface...")
+bootStatus("SOUSA MODS v1.16 - criando interface...")
 UI.init()
 Env.notifyError = function(tag, e)
     UI.notify("Erro: " .. tag, string.sub(e, 1, 150), 6, true)
 end
-bootStatus("SOUSA MODS v1.15 - interface criada; montando recursos...")
+bootStatus("SOUSA MODS v1.16 - interface criada; montando recursos...")
 Overlay.build()
 Fly.buildButtons()
 Fly.bindInputs()
 Move.bindInputs()
-bootStatus("SOUSA MODS v1.15 - montando abas...")
+bootStatus("SOUSA MODS v1.16 - montando abas...")
 buildTabs()
-bootStatus("SOUSA MODS v1.15 - conectando atualizações...")
+bootStatus("SOUSA MODS v1.16 - conectando atualizações...")
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
 UI.notify("Sousa Mods v" .. VERSION, "Interface carregada.", 5, true)
-bootStatus("SOUSA MODS v1.15 - CARREGADO. Menu pronto.")
+bootStatus("SOUSA MODS v1.16 - CARREGADO. Menu pronto.")
 task.delay(2, function() pcall(function() if Boot.gui then Boot.gui:Destroy() end end) end)
 
 end
 
-bootStatus("SOUSA MODS v1.15 - iniciando...")
-warn("[Sousa Mods] v1.14: início da execução")
+bootStatus("SOUSA MODS v1.16 - iniciando...")
+warn("[Sousa Mods] v1.16: início da execução")
 local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
