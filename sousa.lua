@@ -1,8 +1,10 @@
 --[[
-    SOUSA MODS v1.14  (Luau, executor)
+    SOUSA MODS v1.15  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
     Correções herdadas: fallback de rigs, isolamento por jogador, alcance ilimitado e
     busca de visibilidade sem limite fixo de seis candidatos.
+    Novidades 1.15: assistente de proporção/tela esticada com cálculo e cópia de resolução;
+    refinamento visual de abas, títulos de seção e cartões informativos.
     Novidades 1.13: botão de Diagnóstico de jogadores na aba Scanner (mostra, pra cada
     jogador do servidor, se a ESP esconde ou o Silent ignora e por quê: sem char/root,
     time, amigo, forcefield ou distância) e polish visual (gradientes na janela e nos cards).
@@ -146,7 +148,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.14"
+local VERSION = "1.15"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -278,7 +280,7 @@ local DEFAULTS = {
     -- scanner
     scannerCapture = false, scannerLog = false,
     -- interface
-    menuKey = "RightShift", hud = true, notifications = true, fps120 = false,
+    menuKey = "RightShift", hud = true, notifications = true, fps120 = false, screenAspect = "4:3",
     accent = Color3.fromRGB(0, 224, 150), moveButtons = false,
     uiScale = 1.0, uiBubbleSize = 46, uiShowBubble = true,
 }
@@ -685,6 +687,7 @@ function Page:_row(h)
         LayoutOrder = self:_order(), ClipsDescendants = true,
     }, self.frame)
     round(row, 8)
+    outline(row, C.stroke, 1, 0.68)
     mk("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), C.card), Transparency = NumberSequence.new({
         NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 1),
     }) }, row)
@@ -692,12 +695,16 @@ function Page:_row(h)
 end
 
 function Page:Section(txt)
-    local f = mk("Frame", { Size = UDim2.new(1, 0, 0, 22), BackgroundTransparency = 1, LayoutOrder = self:_order() }, self.frame)
-    local bar = mk("Frame", { Size = UDim2.fromOffset(3, 12), Position = UDim2.new(0, 2, 0.5, -6), BorderSizePixel = 0 }, f)
+    local f = mk("Frame", { Size = UDim2.new(1, 0, 0, 24), BackgroundTransparency = 1, LayoutOrder = self:_order() }, self.frame)
+    local bar = mk("Frame", { Size = UDim2.fromOffset(3, 13), Position = UDim2.new(0, 2, 0.5, -7), BorderSizePixel = 0 }, f)
     round(bar, 2)
     onAccent(function(c) bar.BackgroundColor3 = c end)
-    text(f, { Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -12, 1, 0), Text = string.upper(txt),
-              Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.sub })
+    local heading = text(f, { Position = UDim2.fromOffset(12, 0), Size = UDim2.new(1, -18, 1, -2), Text = string.upper(txt),
+                              Font = Enum.Font.GothamBold, TextSize = 11, TextColor3 = C.text })
+    heading.TextTruncate = Enum.TextTruncate.AtEnd
+    local rule = mk("Frame", { Position = UDim2.new(0, 12, 1, -1), Size = UDim2.new(1, -12, 0, 1),
+                                BackgroundColor3 = C.stroke, BackgroundTransparency = 0.35, BorderSizePixel = 0 }, f)
+    onAccent(function(c) bar.BackgroundColor3 = c end)
 end
 
 function Page:Label(txt, color)
@@ -706,7 +713,12 @@ function Page:Label(txt, color)
         BorderSizePixel = 0, LayoutOrder = self:_order(),
     }, self.frame)
     round(row, 8)
-    padding(row, 10, 8, 10, 8)
+    outline(row, C.stroke, 1, 0.72)
+    local marker = mk("Frame", { Position = UDim2.new(0, 0, 0, 8), Size = UDim2.new(0, 3, 1, -16),
+                                  BackgroundColor3 = UI.accent, BorderSizePixel = 0 }, row)
+    round(marker, 2)
+    onAccent(function(c) marker.BackgroundColor3 = c end)
+    padding(row, 12, 8, 10, 8)
     local lbl = text(row, { Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, Text = txt,
                             TextWrapped = true, TextColor3 = color or C.sub, TextSize = 12,
                             TextYAlignment = Enum.TextYAlignment.Top })
@@ -987,8 +999,12 @@ function UI.select(tab)
             t.btn.BackgroundTransparency = on and 0 or 1
         else
             t.lbl.TextColor3 = on and C.text or C.sub
-            t.btn.BackgroundColor3 = C.card
-            t.btn.BackgroundTransparency = on and 0 or 1
+            t.btn.BackgroundColor3 = on and C.card2 or C.card
+            t.btn.BackgroundTransparency = on and 0.04 or 1
+            if t.stroke then
+                t.stroke.Color = on and UI.accent or C.stroke
+                t.stroke.Transparency = on and 0.22 or 0.82
+            end
         end
     end
 end
@@ -1007,11 +1023,12 @@ function UI.newTab(name)
     local btn = mk("TextButton", { Size = UDim2.new(1, 0, 0, 32), BackgroundColor3 = C.card, BackgroundTransparency = 1,
                                    BorderSizePixel = 0, Text = "", AutoButtonColor = false, LayoutOrder = #UI.tabs + 1 }, UI.tabList)
     round(btn, 8)
+    local tabStroke = outline(btn, C.stroke, 1, 0.82)
     local bar = mk("Frame", { Size = UDim2.fromOffset(3, 16), Position = UDim2.new(0, 3, 0.5, -8), BorderSizePixel = 0, Visible = false }, btn)
     round(bar, 2)
     onAccent(function(c) bar.BackgroundColor3 = c end)
     local lbl = text(btn, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(1, -16, 1, 0), Text = name, TextColor3 = C.sub })
-    local tab = { page = page, btn = btn, bar = bar, lbl = lbl }
+    local tab = { page = page, btn = btn, bar = bar, lbl = lbl, stroke = tabStroke }
     UI.tabs[#UI.tabs + 1] = tab
     btn.Activated:Connect(function() UI.select(tab) end)
     if #UI.tabs == 1 then UI.select(tab) end
@@ -3118,9 +3135,42 @@ local function buildTabs()
         end
     end })
     screen:Label("Este controle define o teto de FPS quando o executor oferece setfpscap. Ele não garante 120 FPS: o resultado depende do aparelho, da GPU, da CPU e do próprio jogo.")
-    screen:Section("Proporção da tela")
-    screen:Label("Esticar a imagem de verdade exige alterar a resolução/proporção da tela nas configurações do dispositivo ou do monitor. O Roblox não oferece uma API Luau suportada para forçar essa proporção; mudar o FieldOfView só altera a visão da câmera e não estica a imagem.")
-    screen:Label("Para evitar novos tremores, esta versão não modifica o FieldOfView nem o CFrame da câmera.")
+    screen:Section("Tela esticada")
+    screen:Label("Escolha uma proporção de renderização. O assistente calcula a largura correspondente à altura atual e permite copiar a resolução para configurar no sistema do aparelho/monitor.")
+    local aspectRatios = { ["4:3"] = 4 / 3, ["5:4"] = 5 / 4, ["16:10"] = 16 / 10, ["16:9"] = 16 / 9 }
+    local function getStretchResolution()
+        local cam = Workspace.CurrentCamera
+        local viewport = (cam and cam.ViewportSize) or Vector2.new(1920, 1080)
+        local h = math.max(1, math.floor(viewport.Y + 0.5))
+        local ratioName = aspectRatios[CFG.screenAspect] and CFG.screenAspect or "4:3"
+        local w = math.max(1, math.floor(h * aspectRatios[ratioName] + 0.5))
+        return w, h, ratioName, math.floor(viewport.X + 0.5)
+    end
+    local aspectStatus = screen:Label("")
+    local function refreshAspectStatus()
+        local w, h, ratioName, currentW = getStretchResolution()
+        aspectStatus.set(string.format("Proporção selecionada: %s\nViewport atual: %d x %d\nResolução de render sugerida: %d x %d\n\nA aplicação do esticamento é feita pelo sistema do aparelho/monitor, não pelo script.",
+            ratioName, currentW, h, w, h))
+    end
+    screen:Dropdown({ name = "Proporção de renderização", flag = "screenAspect",
+        options = { "4:3", "5:4", "16:10", "16:9" }, callback = function() refreshAspectStatus() end })
+    refreshAspectStatus()
+    screen:Button({ name = "Copiar resolução sugerida", callback = function()
+        local w, h, ratioName = getStretchResolution()
+        local resolution = string.format("%d x %d", w, h)
+        local clip = setclipboard or toclipboard
+        if Cap.clipboard and type(clip) == "function" then
+            local ok = pcall(clip, string.format("%dx%d", w, h))
+            if ok then
+                UI.notify("Tela esticada", resolution .. " copiado. Ative o escalonamento para tela cheia nas configurações de exibição do aparelho/monitor.", 6, true)
+            else
+                UI.notify("Tela esticada", "Resolução calculada: " .. resolution .. ". O clipboard falhou neste executor.", 6, true)
+            end
+        else
+            UI.notify("Tela esticada", "Resolução sugerida para " .. ratioName .. ": " .. resolution .. ". Seu executor não oferece clipboard.", 6, true)
+        end
+    end })
+    screen:Label("Importante: Luau/Roblox não expõe uma API suportada para mudar a resolução física ou forçar o GPU scaling. Este assistente calcula e copia a resolução de render; para ver a imagem realmente esticada, aplique a resolução e o modo 'Full screen stretch' nas configurações do dispositivo, monitor ou painel gráfico, quando disponíveis. Não alteramos FieldOfView nem CFrame da câmera.")
 
     -- ===================== CONFIG =====================
     local cf = UI.newTab("Config")
@@ -3145,29 +3195,29 @@ local function buildTabs()
 end
 
 -- ===================== INICIALIZAÇÃO =====================
-bootStatus("SOUSA MODS v1.14 - criando interface...")
+bootStatus("SOUSA MODS v1.15 - criando interface...")
 UI.init()
 Env.notifyError = function(tag, e)
     UI.notify("Erro: " .. tag, string.sub(e, 1, 150), 6, true)
 end
-bootStatus("SOUSA MODS v1.14 - interface criada; montando recursos...")
+bootStatus("SOUSA MODS v1.15 - interface criada; montando recursos...")
 Overlay.build()
 Fly.buildButtons()
 Fly.bindInputs()
 Move.bindInputs()
-bootStatus("SOUSA MODS v1.14 - montando abas...")
+bootStatus("SOUSA MODS v1.15 - montando abas...")
 buildTabs()
-bootStatus("SOUSA MODS v1.14 - conectando atualizações...")
+bootStatus("SOUSA MODS v1.15 - conectando atualizações...")
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
 UI.notify("Sousa Mods v" .. VERSION, "Interface carregada.", 5, true)
-bootStatus("SOUSA MODS v1.14 - CARREGADO. Menu pronto.")
+bootStatus("SOUSA MODS v1.15 - CARREGADO. Menu pronto.")
 task.delay(2, function() pcall(function() if Boot.gui then Boot.gui:Destroy() end end) end)
 
 end
 
-bootStatus("SOUSA MODS v1.14 - iniciando...")
+bootStatus("SOUSA MODS v1.15 - iniciando...")
 warn("[Sousa Mods] v1.14: início da execução")
 local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
