@@ -655,11 +655,7 @@ function Page:_row(h)
         LayoutOrder = self:_order(), ClipsDescendants = true,
     }, self.frame)
     round(row, 8)
-    mk("UIGradient", { Rotation = 90, Color = ColorSequence.new({
-        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
-        ColorSequenceKeypoint.new(0.15, C.card),
-        ColorSequenceKeypoint.new(1, C.card),
-    }), Transparency = NumberSequence.new({
+    mk("UIGradient", { Rotation = 90, Color = ColorSequence.new(Color3.fromRGB(255, 255, 255), C.card), Transparency = NumberSequence.new({
         NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 1),
     }) }, row)
     return row
