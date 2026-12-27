@@ -1,9 +1,11 @@
--- SousaMods v1.13 | otimização do ciclo de atualização da ESP (45 Hz)
 --[[
-    SOUSA MODS v1.12  (Luau, executor)
+    SOUSA MODS v1.13  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
-    Correções: fallback de rigs, isolamento por jogador, alcance ilimitado e busca
-    de visibilidade sem limite fixo de seis candidatos.
+    Correções herdadas: fallback de rigs, isolamento por jogador, alcance ilimitado e
+    busca de visibilidade sem limite fixo de seis candidatos.
+    Novidades 1.13: botão de Diagnóstico de jogadores na aba Scanner (mostra, pra cada
+    jogador do servidor, se a ESP esconde ou o Silent ignora e por quê: sem char/root,
+    time, amigo, forcefield ou distância) e polish visual (gradientes na janela e nos cards).
 
     · UI própria (sem Rayfield e sem HttpGet): abre mesmo sem internet
     · Fly: modo Híbrido (anda e anima normal, só a altura é controlada) ou Livre (voo completo)
@@ -144,7 +146,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.12"
+local VERSION = "1.13"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -354,6 +356,60 @@ end
 local function pathOf(inst)
     local ok, p = pcall(function() return inst:GetFullName() end)
     return ok and p or tostring(inst)
+end
+
+-- Diagnóstico por jogador: diz exatamente por que alguém não aparece na ESP ou não é
+-- selecionado pelo Silent/Trigger, em vez de adivinhar. Roda sempre, mesmo com os dois
+-- desligados, pra você conferir antes de ligar.
+local Diag = {}
+function Diag.lineFor(plr)
+    local cam = Workspace.CurrentCamera
+    local camPos = cam and cam.CFrame.Position
+    local char = plr.Character
+    local hasChar = char ~= nil
+    local hum = hasChar and (char:FindFirstChildOfClass("Humanoid") or char:FindFirstChildWhichIsA("Humanoid", true))
+    local alive = hum ~= nil and hum.Health > 0
+    local okRoot, root = pcall(findCharacterRoot, char)
+    root = okRoot and root or nil
+    local dist = (root and camPos) and (root.Position - camPos).Magnitude or nil
+    local team = isTeammate(plr)
+    local friend = isFriend(plr)
+    local ff = hasChar and char:FindFirstChildOfClass("ForceField") ~= nil
+    local espOk = hasChar and root ~= nil and alive and (CFG.espTeams or not team)
+        and (CFG.espMaxDist <= 0 or not dist or dist <= CFG.espMaxDist)
+    local silentOk = hasChar and root ~= nil and alive and not (CFG.tgtTeamCheck and team)
+        and not (CFG.tgtIgnoreFF and ff) and not (CFG.tgtIgnoreFriends and friend)
+        and (CFG.tgtMaxDist <= 0 or not dist or dist <= CFG.tgtMaxDist)
+    local function yn(b) return b and "sim" or "não" end
+    return string.format(
+        "%s | char=%s vivo=%s root=%s dist=%s | time=%s amigo=%s forcefield=%s | ESP=%s Silent=%s",
+        plr.Name, yn(hasChar), yn(alive), yn(root ~= nil), dist and string.format("%d", dist) or "?",
+        yn(team), yn(friend), yn(ff), espOk and "mostra" or "ESCONDE", silentOk and "mira" or "IGNORA"
+    ), espOk, silentOk
+end
+
+function Diag.report()
+    local list = Players:GetPlayers()
+    local lines, hidden = {}, 0
+    for i = 1, #list do
+        local plr = list[i]
+        if plr ~= LocalPlayer then
+            local ok, line, espOk, silentOk = pcall(Diag.lineFor, plr)
+            if ok then
+                print("[Sousa Mods][Diagnóstico] " .. line)
+                lines[#lines + 1] = line
+                if not espOk or not silentOk then hidden = hidden + 1 end
+            else
+                print("[Sousa Mods][Diagnóstico] " .. plr.Name .. " | erro ao checar: " .. tostring(line))
+                hidden = hidden + 1
+            end
+        end
+    end
+    if #lines == 0 then
+        UI.notify("Diagnóstico", "Nenhum outro jogador no servidor agora.", 4, true)
+        return
+    end
+    UI.notify("Diagnóstico (F9 pro detalhe)", #lines .. " jogador(es) listado(s), " .. hidden .. " com algum filtro ativo.", 7, true)
 end
 
 -- ============================================================
@@ -599,6 +655,12 @@ function Page:_row(h)
         LayoutOrder = self:_order(), ClipsDescendants = true,
     }, self.frame)
     round(row, 8)
+    mk("UIGradient", { Rotation = 90, Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(255, 255, 255)),
+        ColorSequenceKeypoint.new(0.15, C.card),
+    }), Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.9), NumberSequenceKeypoint.new(1, 1),
+    }) }, row)
     return row
 end
 
@@ -975,10 +1037,18 @@ function UI.init()
                                ClipsDescendants = true }, UI.gui)
     round(main, 12)
     outline(main, C.stroke, 1)
+    mk("UIGradient", { Rotation = 80, Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(24, 26, 34)),
+        ColorSequenceKeypoint.new(1, C.bg),
+    }) }, main)
     UI.main = main
     UI.mainScale = mk("UIScale", { Scale = clamp(tonumber(CFG.uiScale) or 1, 0.75, 1.25) }, main)
 
     local top = mk("Frame", { Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = C.panel, BorderSizePixel = 0 }, main)
+    mk("UIGradient", { Rotation = 90, Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(28, 31, 42)),
+        ColorSequenceKeypoint.new(1, C.panel),
+    }) }, top)
     local title = text(top, { Position = UDim2.fromOffset(14, 0), Size = UDim2.new(0, 132, 1, 0), RichText = true,
                               Font = Enum.Font.GothamBold, TextSize = 15 })
     onAccent(function(c) title.Text = '<font color="' .. colorHex(c) .. '">SOUSA</font> MODS' end)
@@ -1831,9 +1901,7 @@ pcall(function() Silent.mouse = LocalPlayer:GetMouse() end)
 -- ============================================================
 -- ESP (frames na tela: funciona em qualquer executor, sem Drawing API)
 -- ============================================================
--- A ESP atualiza em frequência limitada para evitar trabalho pesado em todo frame.
--- 45 Hz mantém o overlay responsivo e reduz picos de processamento em servidores cheios.
-local ESP = { objs = {}, active = false, lastUpdate = 0, updateInterval = 1 / 45 }
+local ESP = { objs = {}, active = false }
 do
     local R15 = {
         { "Head", "UpperTorso" }, { "UpperTorso", "LowerTorso" },
@@ -2142,10 +2210,6 @@ do
             return
         end
         ESP.active = true
-        local now = os.clock()
-        if now - ESP.lastUpdate < ESP.updateInterval then return end
-        ESP.lastUpdate = now
-
         local cam = Workspace.CurrentCamera
         if not cam then return end
         local camPos = cam.CFrame.Position
@@ -2950,6 +3014,9 @@ local function buildTabs()
     -- ===================== SCANNER =====================
     local sc = UI.newTab("Scanner")
     local renderScanner
+    sc:Section("Diagnóstico de jogadores")
+    sc:Button({ name = "Por que alguém não aparece/não é mirado?", callback = Diag.report })
+    sc:Label("Lista cada jogador do servidor e diz exatamente o motivo se a ESP esconde ou o Silent ignora: sem char/root, time, amigo, forcefield ou distância. Detalhe completo no console (F9).")
     sc:Section("Captura de remotes")
     sc:Toggle({ name = "Capturar FireServer / InvokeServer", flag = "scannerCapture", callback = function(v)
         Scan.capture = v
@@ -3029,35 +3096,31 @@ local function buildTabs()
 end
 
 -- ===================== INICIALIZAÇÃO =====================
-bootStatus("SOUSA MODS v1.12 - criando interface...")
+bootStatus("SOUSA MODS v1.13 - criando interface...")
 UI.init()
 Env.notifyError = function(tag, e)
     UI.notify("Erro: " .. tag, string.sub(e, 1, 150), 6, true)
 end
-bootStatus("SOUSA MODS v1.12 - interface criada; montando recursos...")
+bootStatus("SOUSA MODS v1.13 - interface criada; montando recursos...")
 Overlay.build()
 Fly.buildButtons()
 Fly.bindInputs()
 Move.bindInputs()
-bootStatus("SOUSA MODS v1.12 - montando abas...")
+bootStatus("SOUSA MODS v1.13 - montando abas...")
 buildTabs()
-bootStatus("SOUSA MODS v1.12 - conectando atualizações...")
+bootStatus("SOUSA MODS v1.13 - conectando atualizações...")
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
 UI.notify("Sousa Mods v" .. VERSION, "Interface carregada.", 5, true)
-bootStatus("SOUSA MODS v1.12 - CARREGADO. Menu pronto.")
+bootStatus("SOUSA MODS v1.13 - CARREGADO. Menu pronto.")
 task.delay(2, function() pcall(function() if Boot.gui then Boot.gui:Destroy() end end) end)
 
 end
 
-bootStatus("SOUSA MODS v1.12 - iniciando...")
+bootStatus("SOUSA MODS v1.13 - iniciando...")
 warn("[Sousa Mods] v1.12: início da execução")
 local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
 if not ok then fatal(err) end
-
-Study 
-
-
