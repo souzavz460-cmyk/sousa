@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.13  (Luau, executor)
+    SOUSA MODS v1.14  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
     Correções herdadas: fallback de rigs, isolamento por jogador, alcance ilimitado e
     busca de visibilidade sem limite fixo de seis candidatos.
@@ -146,7 +146,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.13"
+local VERSION = "1.14"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -174,7 +174,37 @@ local Cap = {
     hookfunc          = isFn(hookfunction),
 }
 Cap.canHook = Cap.hook or Cap.rawhook
+Cap.setFpsCap = isFn(setfpscap)
+Cap.getFpsCap = isFn(getfpscap)
 local wrapC = (Cap.newcclosure and newcclosure) or function(f) return f end
+
+-- Controle local do limite de FPS. O limite não força o hardware a renderizar
+-- 120 FPS; apenas remove um teto menor quando o executor oferece essa API.
+local FPSControl = { original = nil, changed = false }
+if Cap.getFpsCap then
+    local ok, value = pcall(getfpscap)
+    if ok and type(value) == "number" and value > 0 then
+        FPSControl.original = value
+    end
+end
+function FPSControl.set120(enabled)
+    if not Cap.setFpsCap then
+        return false, "Este executor não oferece setfpscap."
+    end
+    local target = enabled and 120 or (FPSControl.original or 60)
+    local ok, err = pcall(setfpscap, target)
+    if not ok then
+        return false, tostring(err)
+    end
+    FPSControl.changed = enabled and true or false
+    return true, target
+end
+function FPSControl.restore()
+    if FPSControl.changed and Cap.setFpsCap then
+        pcall(setfpscap, FPSControl.original or 60)
+        FPSControl.changed = false
+    end
+end
 
 -- ============================================================
 -- Janitor (tudo que precisa ser desfeito no Unload)
@@ -248,7 +278,7 @@ local DEFAULTS = {
     -- scanner
     scannerCapture = false, scannerLog = false,
     -- interface
-    menuKey = "RightShift", hud = true, notifications = true,
+    menuKey = "RightShift", hud = true, notifications = true, fps120 = false,
     accent = Color3.fromRGB(0, 224, 150), moveButtons = false,
     uiScale = 1.0, uiBubbleSize = 46, uiShowBubble = true,
 }
@@ -2828,6 +2858,7 @@ local function unload()
     Silent.target = nil
     pcall(Fly.stop)
     pcall(Move.speedRestore)
+    pcall(FPSControl.restore)
     pcall(ESP.clear)
     Janitor.clean()
     if type(genv.SousaMods) == "table" and genv.SousaMods.Unload == unload then genv.SousaMods = nil end
@@ -3070,6 +3101,27 @@ local function buildTabs()
     end)
     renderScanner()
 
+    -- ===================== TELA / DESEMPENHO =====================
+    local screen = UI.newTab("Tela")
+    screen:Section("Desempenho")
+    screen:Toggle({ name = "Limite de 120 FPS", flag = "fps120", callback = function(enabled)
+        local ok, result = FPSControl.set120(enabled)
+        if not ok then
+            UI.notify("120 FPS", tostring(result), 6, true)
+            if enabled then
+                task.defer(function()
+                    if UI.controls.fps120 then UI.controls.fps120.set(false, true) end
+                end)
+            end
+        else
+            UI.notify("120 FPS", enabled and "Limite configurado em 120 FPS." or ("Limite restaurado: " .. tostring(result) .. " FPS."), 4, true)
+        end
+    end })
+    screen:Label("Este controle define o teto de FPS quando o executor oferece setfpscap. Ele não garante 120 FPS: o resultado depende do aparelho, da GPU, da CPU e do próprio jogo.")
+    screen:Section("Proporção da tela")
+    screen:Label("Esticar a imagem de verdade exige alterar a resolução/proporção da tela nas configurações do dispositivo ou do monitor. O Roblox não oferece uma API Luau suportada para forçar essa proporção; mudar o FieldOfView só altera a visão da câmera e não estica a imagem.")
+    screen:Label("Para evitar novos tremores, esta versão não modifica o FieldOfView nem o CFrame da câmera.")
+
     -- ===================== CONFIG =====================
     local cf = UI.newTab("Config")
     cf:Section("Interface")
@@ -3093,30 +3145,30 @@ local function buildTabs()
 end
 
 -- ===================== INICIALIZAÇÃO =====================
-bootStatus("SOUSA MODS v1.13 - criando interface...")
+bootStatus("SOUSA MODS v1.14 - criando interface...")
 UI.init()
 Env.notifyError = function(tag, e)
     UI.notify("Erro: " .. tag, string.sub(e, 1, 150), 6, true)
 end
-bootStatus("SOUSA MODS v1.13 - interface criada; montando recursos...")
+bootStatus("SOUSA MODS v1.14 - interface criada; montando recursos...")
 Overlay.build()
 Fly.buildButtons()
 Fly.bindInputs()
 Move.bindInputs()
-bootStatus("SOUSA MODS v1.13 - montando abas...")
+bootStatus("SOUSA MODS v1.14 - montando abas...")
 buildTabs()
-bootStatus("SOUSA MODS v1.13 - conectando atualizações...")
+bootStatus("SOUSA MODS v1.14 - conectando atualizações...")
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
 UI.notify("Sousa Mods v" .. VERSION, "Interface carregada.", 5, true)
-bootStatus("SOUSA MODS v1.13 - CARREGADO. Menu pronto.")
+bootStatus("SOUSA MODS v1.14 - CARREGADO. Menu pronto.")
 task.delay(2, function() pcall(function() if Boot.gui then Boot.gui:Destroy() end end) end)
 
 end
 
-bootStatus("SOUSA MODS v1.13 - iniciando...")
-warn("[Sousa Mods] v1.12: início da execução")
+bootStatus("SOUSA MODS v1.14 - iniciando...")
+warn("[Sousa Mods] v1.14: início da execução")
 local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
