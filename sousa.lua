@@ -1,10 +1,11 @@
 --[[
-    SOUSA MODS v1.16  (Luau, executor)
+    SOUSA MODS v1.16.1  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
     Correções herdadas: fallback de rigs, isolamento por jogador, alcance ilimitado e
     busca de visibilidade sem limite fixo de seis candidatos.
-    Novidades 1.16: box da ESP calculada apenas com partes corporais (acessórios excluídos),
-    limites contra caixas gigantes e modo Wide por FOV na aba Tela (sem copiar resolução).
+    Correção 1.16.1: box estável ancorada no root corporal, sem projeção dos cantos de
+    acessórios/partes atravessando o plano da câmera; tolerância curta a respawn/carregamento.
+    Mantém o modo Wide por FOV e o limite de FPS da versão 1.16.
     Novidades 1.13: botão de Diagnóstico de jogadores na aba Scanner (mostra, pra cada
     jogador do servidor, se a ESP esconde ou o Silent ignora e por quê: sem char/root,
     time, amigo, forcefield ou distância) e polish visual (gradientes na janela e nos cards).
@@ -148,7 +149,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.16"
+local VERSION = "1.16.1"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -388,7 +389,25 @@ local function espParts(plr)
     if not char or not char:IsA("Model") or not char.Parent then return nil end
     local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChildWhichIsA("Humanoid", true)
     if hum and hum.Health <= 0 then return nil end
-    local root = findCharacterRoot(char)
+
+    -- A ESP prefere partes centrais conhecidas. PrimaryPart pode ser uma peça
+    -- auxiliar/customizada enorme e deslocada, causando caixas inconsistentes.
+    local rootNames = { "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head" }
+    local root
+    for i = 1, #rootNames do
+        local candidate = char:FindFirstChild(rootNames[i], true)
+        if candidate and candidate:IsA("BasePart") then
+            root = candidate
+            break
+        end
+    end
+    if not root and char.PrimaryPart and char.PrimaryPart:IsA("BasePart") then
+        root = char.PrimaryPart
+    end
+    if not root then
+        local ok, candidate = pcall(function() return char:FindFirstChildWhichIsA("BasePart", true) end)
+        if ok then root = candidate end
+    end
     if not root then return nil end
     return char, hum, root
 end
@@ -2038,7 +2057,7 @@ do
     end
 
     local function create(plr)
-        local o = { plr = plr, shown = false, corners = nil, bones = nil, hl = nil }
+        local o = { plr = plr, char = nil, shown = false, corners = nil, bones = nil, hl = nil, missingSince = nil, errorSince = nil }
         o.shadow = frame(UI.overlay)
         o.shadow.BackgroundTransparency = 1
         outline(o.shadow, BLACK, 3)
@@ -2090,89 +2109,74 @@ do
 
     local function screenBounds(char, hum, root, cam)
         local viewport = cam.ViewportSize
+        if viewport.X <= 1 or viewport.Y <= 1 then return nil, "viewport" end
+
+        -- Project one stable anchor. Projecting all eight corners of animated limbs
+        -- makes the box jump when individual corners cross the near-camera plane.
         local rootPoint = cam:WorldToViewportPoint(root.Position)
-        if rootPoint.Z <= 0 then return nil end
+        if rootPoint.Z <= 0.05 then return nil, "behind" end
 
-        local minX, minY = math.huge, math.huge
-        local maxX, maxY = -math.huge, -math.huge
-        local projectedCorners = 0
-        local seenParts = {}
-
-        local function includePart(part)
-            if not isBodyPart(part, char) or seenParts[part] then return end
-            seenParts[part] = true
-            -- Um acessório/mesh corporal fora do padrão não pode criar uma box
-            -- de centenas de studs; cada dimensão do segmento é limitada.
-            local size = part.Size
-            local half = Vector3.new(
-                clamp(size.X, 0.15, 3.5) * 0.5,
-                clamp(size.Y, 0.15, 3.5) * 0.5,
-                clamp(size.Z, 0.15, 3.5) * 0.5
-            )
-            for mask = 0, 7 do
-                local offset = Vector3.new(
-                    (mask % 2 == 0) and -half.X or half.X,
-                    (math.floor(mask / 2) % 2 == 0) and -half.Y or half.Y,
-                    (math.floor(mask / 4) % 2 == 0) and -half.Z or half.Z
-                )
-                local world = part.CFrame:PointToWorldSpace(offset)
-                local point = cam:WorldToViewportPoint(world)
-                if point.Z > 0.1 then
-                    projectedCorners = projectedCorners + 1
-                    minX, minY = math.min(minX, point.X), math.min(minY, point.Y)
-                    maxX, maxY = math.max(maxX, point.X), math.max(maxY, point.Y)
-                end
-            end
+        local function bodyPart(name)
+            local part = char:FindFirstChild(name, true)
+            if part and isBodyPart(part, char) then return part end
+            return nil
         end
 
-        -- Usa exclusivamente partes corporais nomeadas. GetBoundingBox() foi
-        -- removido porque incluía Handles de acessórios e produzia caixas enormes.
-        for i = 1, #BODY_NAMES do
-            local part = char:FindFirstChild(BODY_NAMES[i], true)
-            if part then includePart(part) end
-        end
-        if not seenParts[root] then includePart(root) end
-
-        -- Fallback para rigs sem nomes R6/R15 reconhecidos, baseado apenas no root.
-        if projectedCorners < 4 then
-            local fov = clamp(cam.FieldOfView, 1, 120)
-            local focal = viewport.Y / (2 * math.tan(math.rad(fov) * 0.5))
-            local depth = math.max(rootPoint.Z, 1)
-            local scale = focal / depth
-            local worldHeight = clamp((hum and (hum.HipHeight * 2 + root.Size.Y)) or 5, 4, 8)
-            local worldWidth = clamp(root.Size.X + 1.25, 1.75, 3.5)
-            local width = clamp(worldWidth * scale, 8, viewport.X * 0.55)
-            local height = clamp(worldHeight * scale, 12, viewport.Y * 0.9)
-            minX, maxX = rootPoint.X - width * 0.5, rootPoint.X + width * 0.5
-            minY, maxY = rootPoint.Y - height * 0.62, rootPoint.Y + height * 0.38
+        local head = bodyPart("Head")
+        local torso = bodyPart("UpperTorso") or bodyPart("Torso") or bodyPart("LowerTorso") or root
+        local topOffset = 3.0
+        if head then
+            topOffset = clamp(head.Position.Y + head.Size.Y * 0.5 - root.Position.Y, 2.0, 4.0)
         end
 
-        if minX == math.huge or maxX == -math.huge then return nil end
-        if maxX < 0 or minX > viewport.X or maxY < 0 or minY > viewport.Y then return nil end
+        local hip = (hum and tonumber(hum.HipHeight)) or 0
+        local bottomOffset = hip > 0.5 and (hip + root.Size.Y * 0.5) or 3.0
+        bottomOffset = clamp(bottomOffset, 2.5, 4.0)
+        local worldHeight = clamp(topOffset + bottomOffset, 4.5, 7.5)
+        local worldWidth = clamp(torso.Size.X + 0.75, 1.8, 3.0)
 
-        local cx, cy = (minX + maxX) * 0.5, (minY + maxY) * 0.5
-        local width = maxX - minX
-        local height = maxY - minY
-        if width < 4 or height < 4 then return nil end
+        local fov = clamp(cam.FieldOfView, 1, 120)
+        local focal = viewport.Y / (2 * math.tan(math.rad(fov) * 0.5))
+        -- A minimum projection depth prevents extreme sizes when the camera is
+        -- almost touching the character. The screen-space caps are a final guard.
+        local scale = focal / math.max(rootPoint.Z, 3.5)
+        local width = worldWidth * scale
+        local height = worldHeight * scale
+        if width ~= width or height ~= height or width == math.huge or height == math.huge then
+            return nil, "unstable"
+        end
 
-        -- Limite absoluto para impedir que um avatar perto da câmera ou um rig
-        -- irregular cubra praticamente a tela inteira.
-        local maxWidth, maxHeight = viewport.X * 0.55, viewport.Y * 0.9
-        local scale = math.min(1, maxWidth / width, maxHeight / height)
-        width, height = width * scale, height * scale
-        minX, maxX = cx - width * 0.5, cx + width * 0.5
-        minY, maxY = cy - height * 0.5, cy + height * 0.5
+        local sizeScale = math.min(1, (viewport.X * 0.28) / math.max(width, 1),
+                                      (viewport.Y * 0.58) / math.max(height, 1))
+        width = math.max(6, width * sizeScale)
+        height = math.max(10, height * sizeScale)
 
-        minX = clamp(minX, 0, viewport.X)
-        maxX = clamp(maxX, 0, viewport.X)
-        minY = clamp(minY, 0, viewport.Y)
-        maxY = clamp(maxY, 0, viewport.Y)
-        width, height = maxX - minX, maxY - minY
-        if width < 4 or height < 4 then return nil end
-        return minX, minY, width, height
+        local x = rootPoint.X - width * 0.5
+        local y = rootPoint.Y - topOffset * scale * sizeScale
+        local right = x + width
+        local bottom = y + height
+
+        -- Keep partially visible characters clipped to the viewport; only fully
+        -- off-screen players are hidden. This avoids flicker along screen edges.
+        if right <= 0 or x >= viewport.X or bottom <= 0 or y >= viewport.Y then
+            return nil, "outside"
+        end
+        local minX = clamp(x, 0, viewport.X)
+        local minY = clamp(y, 0, viewport.Y)
+        local maxX = clamp(right, 0, viewport.X)
+        local maxY = clamp(bottom, 0, viewport.Y)
+        local clippedW, clippedH = maxX - minX, maxY - minY
+        if clippedW <= 1 or clippedH <= 1 then return nil, "outside" end
+        return minX, minY, clippedW, clippedH
     end
 
     local function draw(o, plr, char, hum, root, cam, camPos, dist, vs)
+        if o.char ~= char then
+            hide(o)
+            o.char = char
+            o.missingSince = nil
+            o.errorSince = nil
+        end
         local x, y, w, h = screenBounds(char, hum, root, cam)
         if not x then hide(o) return end
         local cx = x + w * 0.5
@@ -2341,6 +2345,7 @@ do
         if not cam then return end
         local camPos = cam.CFrame.Position
         local vs = cam.ViewportSize
+        local now = os.clock()
         local seen = {}
         local list = Players:GetPlayers()
 
@@ -2349,35 +2354,60 @@ do
             if plr ~= LocalPlayer and plr.Parent == Players then
                 seen[plr] = true
                 local okPlayer, errPlayer = pcall(function()
-                    local char, hum, root = espParts(plr)
-                    local show = (char ~= nil and root ~= nil)
-                    if show and not CFG.espTeams and isTeammate(plr) then show = false end
-
-                    local dist = 0
-                    if show then
-                        dist = (root.Position - camPos).Magnitude
-                        local maxDist = tonumber(CFG.espMaxDist) or 0
-                        if maxDist > 0 and dist > maxDist then show = false end
-                    end
-
+                    local rawChar = plr.Character
                     local o = ESP.objs[plr]
-                    if show then
-                        if not o then
-                            o = create(plr)
-                            ESP.objs[plr] = o
-                        end
-                        draw(o, plr, char, hum, root, cam, camPos, dist, vs)
-                    elseif o then
+
+                    -- CharacterAdded/respawn can expose the Model before its Humanoid
+                    -- and root are parented. Do not destroy the overlay on that one frame.
+                    if o and o.char ~= rawChar then
                         hide(o)
+                        o.char = rawChar
+                        o.missingSince = now
+                        o.errorSince = nil
                     end
+
+                    local char, hum, root = espParts(plr)
+                    if not char or not root then
+                        if o then
+                            o.missingSince = o.missingSince or now
+                            if now - o.missingSince > 0.40 then hide(o) end
+                        end
+                        return
+                    end
+
+                    if not o then
+                        o = create(plr)
+                        ESP.objs[plr] = o
+                    end
+                    o.char = char
+                    o.missingSince = nil
+                    o.errorSince = nil
+
+                    -- Team and distance are intentional filters; unlike transient
+                    -- rig loading, they hide immediately and predictably.
+                    if not CFG.espTeams and isTeammate(plr) then
+                        hide(o)
+                        return
+                    end
+                    local dist = (root.Position - camPos).Magnitude
+                    local maxDist = tonumber(CFG.espMaxDist) or 0
+                    if maxDist > 0 and dist > maxDist then
+                        hide(o)
+                        return
+                    end
+
+                    draw(o, plr, char, hum, root, cam, camPos, dist, vs)
                 end)
                 if not okPlayer then
                     local o = ESP.objs[plr]
-                    if o then pcall(hide, o) end
+                    if o then
+                        o.errorSince = o.errorSince or now
+                        if now - o.errorSince > 0.25 then hide(o) end
+                    end
                     if not ESP.errors then ESP.errors = setmetatable({}, { __mode = "k" }) end
                     if not ESP.errors[plr] then
                         ESP.errors[plr] = true
-                        warn("[Sousa Mods] ESP ignorou um personagem com erro de desenho: " .. tostring(errPlayer))
+                        warn("[Sousa Mods] ESP encontrou erro temporário ao desenhar: " .. tostring(errPlayer))
                     end
                 end
             end
