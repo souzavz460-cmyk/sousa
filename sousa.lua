@@ -10,6 +10,7 @@ local function main()
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
 local UserInputService  = game:GetService("UserInputService")
+local GuiService         = game:GetService("GuiService")
 local Workspace         = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService       = game:GetService("HttpService")
@@ -145,6 +146,8 @@ local DEFAULTS = {
     silentRemoteFormat = "Auto", silentHookMethod = "Namecall",
     noRecoilEnabled = false, noRecoilStrength = 0.6,
     infiniteAmmoEnabled = false, infiniteAmmoValue = 999,
+    noReloadEnabled = false, noReloadValue = 999,
+    uiAccentColor = Color3.fromRGB(240, 52, 10),
     huntEnabled = false, huntDelay = 4, huntDistance = 6,
     espTeams = true, espMaxDist = 0,
     speedEnabled = false, speedValue = 60, speedMode = "WalkSpeed", speedRamp = 0,
@@ -380,6 +383,15 @@ do
         return Vector2.new(vs.X * 0.5, vs.Y * 0.5)
     end
 
+    -- GetMouseLocation retorna coordenadas de tela; o centro da câmera usa viewport.
+    function Targeting.rayFromCenter(cam, mode)
+        local center = Targeting.center(mode)
+        if mode == "Mouse" and UserInputService.MouseEnabled then
+            return cam:ScreenPointToRay(center.X, center.Y)
+        end
+        return cam:ViewportPointToRay(center.X, center.Y)
+    end
+
     local function firstBasePart(char, names)
         for i = 1, #names do
             local p = char:FindFirstChild(names[i], true)
@@ -526,20 +538,28 @@ do
     end
 
     function Targeting.enemyOfInstance(inst)
-        local model = inst:FindFirstAncestorOfClass("Model")
-        if not model then return nil end
-        local plr = Players:GetPlayerFromCharacter(model)
-        if not plr then return nil end
-        local char = targetParts(plr)
-        if char then return plr, char end
+        -- Alguns jogos colocam a peça atingida dentro de Models auxiliares.
+        -- Sobe a hierarquia até encontrar o Model que realmente pertence ao Player.
+        local node = inst
+        while node and node ~= Workspace do
+            if node:IsA("Model") then
+                local plr = Players:GetPlayerFromCharacter(node)
+                if plr then
+                    local char = targetParts(plr)
+                    if char then return plr, char end
+                    return nil
+                end
+            end
+            node = node.Parent
+        end
         return nil
     end
 end
 
 -- ============================================================
--- Triggerbot, Anti-recoil, Munição infinita e Caça automática
+-- Triggerbot, Anti-recoil, NoReload, Munição infinita e Caça automática
 -- ============================================================
-local Trig = { since = nil, last = 0, vim = nil, vimTried = false }
+local Trig = { since = nil, target = nil, last = 0, vim = nil, vimTried = false }
 local NoRecoil = { lastFireTime = 0, basePitch = nil }
 function NoRecoil.onFire()
     NoRecoil.lastFireTime = os.clock()
@@ -554,53 +574,113 @@ function Trig.getVim()
     return Trig.vim
 end
 
+local function triggerClickPosition()
+    if CFG.fovCenter == "Mouse" and UserInputService.MouseEnabled then
+        return UserInputService:GetMouseLocation()
+    end
+    local cam = Workspace.CurrentCamera
+    local viewport = (cam and cam.ViewportSize) or Vector2.new(800, 450)
+    local inset = GuiService:GetGuiInset()
+    return Vector2.new(viewport.X * 0.5 + inset.X, viewport.Y * 0.5 + inset.Y)
+end
+
 function Trig.fire()
-    NoRecoil.onFire()
+    local fired = false
+
     if CFG.trigMethod == "Tool" then
         local tool = equippedTool()
-        if tool then
-            pcall(function() tool:Activate() end)
-            return
+        if tool and tool.Enabled then
+            local ok = pcall(function() tool:Activate() end)
+            fired = ok
         end
     end
-    if Cap.mouse1click then
-        pcall(mouse1click)
-        return
+
+    -- mouse1click atua no cursor real; só serve quando o alvo é o próprio mouse.
+    if not fired and Cap.mouse1click
+        and CFG.fovCenter == "Mouse" and UserInputService.MouseEnabled then
+        local ok = pcall(mouse1click)
+        fired = ok
     end
-    local vim = Trig.getVim()
-    if vim then
-        local c = Targeting.center(CFG.fovCenter)
-        pcall(function() vim:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 0) end)
-        task.delay(0.03, function()
-            pcall(function() vim:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 0) end)
-        end)
+
+    -- Último fallback para executores que expõem VirtualInputManager.
+    if not fired then
+        local vim = Trig.getVim()
+        if vim then
+            local c = triggerClickPosition()
+            local ok = pcall(function()
+                vim:SendMouseButtonEvent(c.X, c.Y, 0, true, game, 0)
+            end)
+            if ok then
+                fired = true
+                task.delay(0.03, function()
+                    pcall(function() vim:SendMouseButtonEvent(c.X, c.Y, 0, false, game, 0) end)
+                end)
+            end
+        end
     end
+
+    if fired then NoRecoil.onFire() end
+    return fired
 end
 
 function Trig.step()
     if not CFG.trigEnabled then
-        Trig.since = nil
+        Trig.since, Trig.target = nil, nil
         return
     end
+
     if CFG.trigToolOnly and not equippedTool() then
-        Trig.since = nil
+        Trig.since, Trig.target = nil, nil
         return
     end
+
     local cam = Workspace.CurrentCamera
-    if not cam then return end
-    local c = Targeting.center(CFG.fovCenter)
-    local ray = cam:ViewportPointToRay(c.X, c.Y)
+    if not cam then
+        Trig.since, Trig.target = nil, nil
+        return
+    end
+
+    -- Mouse usa ScreenPointToRay; centro da tela usa ViewportPointToRay.
+    local ray = Targeting.rayFromCenter(cam, CFG.fovCenter)
     local params = Targeting.rayParams
-    params.FilterDescendantsInstances = Targeting.ignoreList()
-    local hit = Workspace:Raycast(ray.Origin, ray.Direction * CFG.trigMaxDist, params)
+    local ignore = Targeting.ignoreList()
+    local maxDist = clamp(tonumber(CFG.trigMaxDist) or 600, 1, 100000)
+    local hit
+
+    -- Ignora efeitos/peças invisíveis ou sem colisão antes de avaliar o alvo.
+    for _ = 1, 16 do
+        params.FilterDescendantsInstances = ignore
+        hit = Workspace:Raycast(ray.Origin, ray.Direction * maxDist, params)
+        if not hit then break end
+
+        local hitPlayer = Targeting.enemyOfInstance(hit.Instance)
+        if hitPlayer then break end
+
+        local okSkip, shouldSkip = pcall(function()
+            return hit.Instance.Transparency >= 0.95 or not hit.Instance.CanCollide
+        end)
+        if not okSkip or not shouldSkip then break end
+        ignore[#ignore + 1] = hit.Instance
+        hit = nil
+    end
+
     local plr = hit and Targeting.enemyOfInstance(hit.Instance)
     if not plr then
-        Trig.since = nil
+        Trig.since, Trig.target = nil, nil
         return
     end
+
     local now = os.clock()
-    if not Trig.since then Trig.since = now end
-    if now - Trig.since >= CFG.trigDelay and now - Trig.last >= 1 / math.max(CFG.trigRate, 1) then
+    if Trig.target ~= plr then
+        Trig.target = plr
+        Trig.since = now
+    elseif not Trig.since then
+        Trig.since = now
+    end
+
+    local delayRequired = math.max(tonumber(CFG.trigDelay) or 0, 0)
+    local rate = math.max(tonumber(CFG.trigRate) or 8, 1)
+    if now - Trig.since >= delayRequired and now - Trig.last >= 1 / rate then
         Trig.last = now
         Trig.fire()
     end
@@ -632,17 +712,61 @@ function NoRecoil.step(dt)
     pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, cam.CFrame.Position + newLook) end)
 end
 
-local InfAmmo = {}
-local AMMO_VALUE_NAMES = { "Ammo", "Bullets", "Clip", "CurrentAmmo", "AmmoInClip", "Magazine", "MagAmmo", "ClipAmmo", "Rounds" }
+local InfAmmo = { lastScan = 0, lastTool = nil, objects = {} }
+local AMMO_VALUE_NAMES = {
+    ammo = true, bullets = true, clip = true, currentammo = true,
+    ammoinclip = true, magazine = true, magammo = true, clipammo = true,
+    rounds = true, loadedammo = true, currentclip = true, ammocount = true,
+}
+
+local function isAmmoCounter(name)
+    return AMMO_VALUE_NAMES[string.lower(tostring(name or ""))] == true
+end
+
 function InfAmmo.step()
-    if not CFG.infiniteAmmoEnabled then return end
+    if not CFG.infiniteAmmoEnabled and not CFG.noReloadEnabled then return end
     local tool = equippedTool()
-    if not tool then return end
-    local target = tonumber(CFG.infiniteAmmoValue) or 999
-    for i = 1, #AMMO_VALUE_NAMES do
-        local v = tool:FindFirstChild(AMMO_VALUE_NAMES[i])
-        if v and (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Value < target then
-            pcall(function() v.Value = target end)
+    if not tool then
+        InfAmmo.lastTool = nil
+        InfAmmo.objects = {}
+        return
+    end
+
+    local target = CFG.noReloadEnabled
+        and (tonumber(CFG.noReloadValue) or 999)
+        or (tonumber(CFG.infiniteAmmoValue) or 999)
+    target = clamp(target, 1, 1000000)
+
+    -- Atualiza a lista em intervalos curtos para capturar valores aninhados
+    -- sem percorrer toda a árvore da Tool em cada frame.
+    local now = os.clock()
+    if InfAmmo.lastTool ~= tool or now - InfAmmo.lastScan >= 0.1 then
+        InfAmmo.lastTool = tool
+        InfAmmo.lastScan = now
+        InfAmmo.objects = { tool }
+        local descendants = tool:GetDescendants()
+        for i = 1, #descendants do
+            InfAmmo.objects[#InfAmmo.objects + 1] = descendants[i]
+        end
+    end
+
+    local objects = InfAmmo.objects
+    for i = 1, #objects do
+        local obj = objects[i]
+        if isAmmoCounter(obj.Name)
+            and (obj:IsA("IntValue") or obj:IsA("NumberValue"))
+            and obj.Value < target then
+            pcall(function() obj.Value = target end)
+        end
+
+        -- Alguns sistemas guardam a munição como Attribute em vez de ValueBase.
+        local okAttrs, attrs = pcall(function() return obj:GetAttributes() end)
+        if okAttrs then
+            for name, value in pairs(attrs) do
+                if isAmmoCounter(name) and type(value) == "number" and value < target then
+                    pcall(function() obj:SetAttribute(name, target) end)
+                end
+            end
         end
     end
 end
@@ -1180,7 +1304,7 @@ local C = {
     sub    = Color3.fromRGB(126, 134, 158),
     white  = Color3.fromRGB(255, 255, 255),
 }
-local UI = { accent = Color3.fromRGB(240, 52, 10), toastN = 0 }
+local UI = { accent = CFG.uiAccentColor or Color3.fromRGB(240, 52, 10), toastN = 0 }
 local function onAccent(fn) fn(UI.accent) end
 
 -- A ESP não reutiliza os filtros de alvo do Silent. Personagens customizados
@@ -2233,6 +2357,11 @@ function Config.apply(key, v)
         pcall(ScreenStretch.setFov, v)
     elseif key == "hud" then
         if UI.hud then UI.hud.Visible = v and true or false end
+    elseif key == "uiAccentColor" then
+        if typeof(v) == "Color3" then
+            UI.accent = v
+            if UI.applyPanelAccent then pcall(UI.applyPanelAccent, v) end
+        end
     end
 end
 
@@ -2398,8 +2527,8 @@ local THEME = {
 	stroke    = Color3.fromRGB(38, 46, 72),
 	text      = Color3.fromRGB(228, 231, 238),
 	muted     = Color3.fromRGB(126, 134, 158),
-	accent    = Color3.fromRGB(240, 52, 10),   -- vermelho da referência
-	purple    = Color3.fromRGB(139, 86, 255),
+	accent    = CFG.uiAccentColor or Color3.fromRGB(240, 52, 10),
+	accentDark = Color3.fromRGB(148, 32, 6),
 	danger    = Color3.fromRGB(235, 70, 90),
 	success   = Color3.fromRGB(94, 224, 148),
 }
@@ -2416,6 +2545,10 @@ local FONT = {
 	bold = Font.new(FAMILY, Enum.FontWeight.Bold),
 }
 local WHITE = Color3.new(1, 1, 1)
+local function darkenAccent(color)
+	return Color3.new(color.R * 0.62, color.G * 0.62, color.B * 0.62)
+end
+THEME.accentDark = darkenAccent(THEME.accent)
 
 -- =====================
 -- BASE (lógica preservada)
@@ -2507,6 +2640,13 @@ local function addGradient(parent, color1, color2, rotation)
 	}, parent)
 end
 
+local accentGradients = {}
+local function addAccentGradient(parent, rotation)
+	local gradient = addGradient(parent, THEME.accentDark, THEME.accent, rotation)
+	table.insert(accentGradients, gradient)
+	return gradient
+end
+
 local function tween(obj, time, goal, style, direction)
 	TweenService:Create(obj, TweenInfo.new(
 		time,
@@ -2525,6 +2665,70 @@ local screenGui = make("ScreenGui", {
 	DisplayOrder = 50,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
+
+local function applyAccent(color)
+	if typeof(color) ~= "Color3" then return end
+	local oldAccent = THEME.accent
+	local oldDark = THEME.accentDark
+	local oldHex = oldAccent:ToHex():lower()
+	local newHex = color:ToHex():lower()
+	local newDark = darkenAccent(color)
+
+	THEME.accent = color
+	THEME.accentDark = newDark
+	UI.accent = color
+	CFG.uiAccentColor = color
+	if UI.updateThemeHex then pcall(UI.updateThemeHex, color) end
+
+	local roots = { screenGui }
+	if UI.overlay then roots[#roots + 1] = UI.overlay end
+	if UI.gui then roots[#roots + 1] = UI.gui end
+	if UI.toasts then roots[#roots + 1] = UI.toasts end
+	for _, root in ipairs(roots) do
+		for _, obj in ipairs(root:GetDescendants()) do
+			if obj:IsA("GuiObject") then
+				for _, property in ipairs({ "BackgroundColor3", "TextColor3", "ImageColor3" }) do
+					local ok, current = pcall(function() return obj[property] end)
+					if ok and current == oldAccent then
+						pcall(function() obj[property] = color end)
+					elseif ok and current == oldDark then
+						pcall(function() obj[property] = newDark end)
+					end
+				end
+			elseif obj:IsA("UIStroke") then
+				if obj.Color == oldAccent then obj.Color = color
+				elseif obj.Color == oldDark then obj.Color = newDark end
+			elseif obj:IsA("UIGradient") then
+				local points, changed = {}, false
+				for _, point in ipairs(obj.Color.Keypoints) do
+					local pointColor = point.Value
+					if pointColor == oldAccent then pointColor, changed = color, true
+					elseif pointColor == oldDark then pointColor, changed = newDark, true end
+					points[#points + 1] = ColorSequenceKeypoint.new(point.Time, pointColor)
+				end
+				if changed then obj.Color = ColorSequence.new(points) end
+			end
+
+			if obj:IsA("TextLabel") or obj:IsA("TextButton") then
+				local currentText = obj.Text
+				if oldHex ~= newHex and string.find(string.lower(currentText), oldHex, 1, true) then
+					obj.Text = currentText:gsub(oldHex, newHex):gsub(oldHex:upper(), newHex:upper())
+				end
+			end
+		end
+	end
+
+	for i = #accentGradients, 1, -1 do
+		local gradient = accentGradients[i]
+		if gradient and gradient.Parent then
+			gradient.Color = ColorSequence.new(newDark, color)
+		else
+			table.remove(accentGradients, i)
+		end
+	end
+end
+
+UI.applyPanelAccent = applyAccent
 
 local function unload()
 	if not alive then return end
@@ -2768,7 +2972,7 @@ local function addToggle(page, text, default, callback)
 		BackgroundTransparency = state and 0 or 1,
 	})
 	addCorner(onFill, 13)
-	addGradient(onFill, THEME.purple, THEME.accent, 0)
+	addAccentGradient(onFill, 0)
 
 	local knob = frame(switch, {
 		AnchorPoint = Vector2.new(0, 0.5),
@@ -2929,7 +3133,7 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 	addCorner(rail, 2)
 	local fill = frame(rail, { BackgroundColor3 = WHITE })
 	addCorner(fill, 2)
-	addGradient(fill, Color3.fromRGB(190, 32, 8), THEME.accent, 0)
+	addAccentGradient(fill, 0)
 
 	local knob = frame(bar, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -3077,7 +3281,7 @@ local validateBtn = button(keyBody, {
 	BackgroundColor3 = WHITE,
 })
 addCorner(validateBtn, 8)
-addGradient(validateBtn, THEME.purple, THEME.accent, 0)
+addAccentGradient(validateBtn, 0)
 label(validateBtn, "Validar", {
 	Size = UDim2.fromScale(1, 1),
 	FontFace = FONT.bold,
@@ -3104,7 +3308,7 @@ local bubble = button(screenGui, {
 	ZIndex = 5,
 })
 addCorner(bubble, 100)
-addGradient(addStroke(bubble, WHITE, 2.5, 0), THEME.purple, THEME.accent, 45)
+addAccentGradient(addStroke(bubble, WHITE, 2.5, 0), 45)
 
 local glow = frame(bubble, {
 	AnchorPoint = Vector2.new(0.5, 0.5),
@@ -3113,7 +3317,7 @@ local glow = frame(bubble, {
 	BackgroundTransparency = 1,
 })
 addCorner(glow, 100)
-addStroke(glow, THEME.purple, 4, 0.72)
+addStroke(glow, THEME.accentDark, 4, 0.72)
 pressScale(bubble)
 
 -- =====================
@@ -3446,8 +3650,84 @@ addToggle(armas, "Anti-recoil", false, function(on) Config.apply("noRecoilEnable
 addSlider(armas, "Força do anti-recoil", 0.1, 1, 0.6, 0.05, "", function(v) Config.apply("noRecoilStrength", v) end)
 addToggle(armas, "Munição infinita", false, function(on) Config.apply("infiniteAmmoEnabled", on) end)
 addSlider(armas, "Valor da munição", 50, 9999, 999, 50, "", function(v) Config.apply("infiniteAmmoValue", v) end)
+addToggle(armas, "No Reload", false, function(on) Config.apply("noReloadEnabled", on) end)
+addSlider(armas, "Munição mantida (No Reload)", 1, 9999, 999, 50, "", function(v) Config.apply("noReloadValue", v) end)
 addButton(armas, "Clonar Tools", THEME.text, function() Weapons.cloneAll() end)
 addButton(armas, "Equipar próxima Tool", THEME.text, function() Weapons.equipNext() end)
+
+local tema = createTab("Tema", "gear", "Personalize a cor principal da interface.")
+local themeHexBox
+local themePresets = {
+	["Vermelho"] = Color3.fromRGB(240, 52, 10),
+	["Laranja"] = Color3.fromRGB(255, 140, 0),
+	["Azul"] = Color3.fromRGB(55, 145, 255),
+	["Verde"] = Color3.fromRGB(45, 195, 125),
+	["Ciano"] = Color3.fromRGB(35, 195, 210),
+	["Roxo"] = Color3.fromRGB(139, 86, 255),
+}
+addDropdown(tema, "Paleta de destaque", { "Vermelho", "Laranja", "Azul", "Verde", "Ciano", "Roxo" }, "Personalizada", function(option)
+	local color = themePresets[option]
+	if color then
+		Config.apply("uiAccentColor", color)
+		if themeHexBox then themeHexBox.Text = color:ToHex() end
+	end
+end)
+
+local hexWrap = frame(tema, {
+	Size = UDim2.new(1, 0, 0, 58),
+	BackgroundTransparency = 1,
+	LayoutOrder = #tema:GetChildren(),
+})
+label(hexWrap, "Cor personalizada (HEX)", {
+	Position = UDim2.fromOffset(2, 0),
+	Size = UDim2.new(1, -2, 0, 16),
+})
+local hexField = frame(hexWrap, {
+	Position = UDim2.fromOffset(0, 20),
+	Size = UDim2.new(1, 0, 0, 36),
+	BackgroundColor3 = THEME.card,
+})
+addCorner(hexField, 6)
+addStroke(hexField, THEME.stroke, 1, 0.35)
+themeHexBox = make("TextBox", {
+	Position = UDim2.fromOffset(10, 0),
+	Size = UDim2.new(1, -20, 1, 0),
+	BackgroundTransparency = 1,
+	BorderSizePixel = 0,
+	ClearTextOnFocus = false,
+	Text = THEME.accent:ToHex(),
+	PlaceholderText = "F0340A",
+	PlaceholderColor3 = THEME.muted,
+	TextColor3 = THEME.text,
+	FontFace = FONT.bold,
+	TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Left,
+}, hexField)
+UI.updateThemeHex = function(color)
+	if themeHexBox and themeHexBox.Parent then
+		themeHexBox.Text = color:ToHex()
+	end
+end
+
+addButton(tema, "Aplicar cor HEX", THEME.accent, function()
+	local hex = trim(themeHexBox.Text):gsub("^#", "")
+	if not hex:match("^%x%x%x%x%x%x$") then
+		notify("Tema", "Use seis dígitos HEX, por exemplo F0340A.")
+		return
+	end
+	local color = Color3.fromRGB(
+		tonumber(hex:sub(1, 2), 16),
+		tonumber(hex:sub(3, 4), 16),
+		tonumber(hex:sub(5, 6), 16)
+	)
+	Config.apply("uiAccentColor", color)
+	themeHexBox.Text = color:ToHex()
+end)
+addButton(tema, "Restaurar cor padrão", THEME.text, function()
+	local color = DEFAULTS.uiAccentColor
+	Config.apply("uiAccentColor", color)
+	themeHexBox.Text = color:ToHex()
+end)
 
 local scanner = createTab("Scanner", "box", "Diagnóstico.")
 addButton(scanner, "Diagnóstico de jogadores", THEME.text, function() Diag.report() end)
@@ -3524,3 +3804,6 @@ end)
 if not ok then
     warn("[Sousa Mods] ERRO AO CARREGAR: " .. tostring(err))
 end
+
+
+
