@@ -1,11 +1,15 @@
 --[[
-    SOUSA MODS v1.16.1  (Luau, executor)
+    SOUSA MODS v1.17  (Luau, executor)
     Versão sem Aimbot. ESP e seleção do Silent com processamento independente.
     Correções herdadas: fallback de rigs, isolamento por jogador, alcance ilimitado e
     busca de visibilidade sem limite fixo de seis candidatos.
     Correção 1.16.1: box estável ancorada no root corporal, sem projeção dos cantos de
     acessórios/partes atravessando o plano da câmera; tolerância curta a respawn/carregamento.
     Mantém o modo Wide por FOV e o limite de FPS da versão 1.16.
+    Novidades 1.17: Anti-recoil (não calibrado, reage a tiros do Triggerbot/Caça), Munição
+    infinita (melhor esforço, só funciona se a Tool guardar a munição num Value local) e
+    Caça automática (teleporta de um jogador válido pro próximo, aponta a câmera e força o
+    Silent + Triggerbot ligados enquanto dura, restaurando o estado anterior ao desligar).
     Novidades 1.13: botão de Diagnóstico de jogadores na aba Scanner (mostra, pra cada
     jogador do servidor, se a ESP esconde ou o Silent ignora e por quê: sem char/root,
     time, amigo, forcefield ou distância) e polish visual (gradientes na janela e nos cards).
@@ -149,7 +153,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.16.1"
+local VERSION = "1.17"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -268,6 +272,10 @@ local DEFAULTS = {
     silentPredict = 0, silentWallCheck = true, silentShowFov = true, silentMarker = true,
     silentRaycast = true, silentFindPart = true, silentMouse = true, silentRemote = true,
     silentRemoteFormat = "Auto", silentHookMethod = "Namecall",
+    -- anti-recoil, munição infinita e caça automática (teleport + silent + trigger)
+    noRecoilEnabled = false, noRecoilStrength = 0.6,
+    infiniteAmmoEnabled = false, infiniteAmmoValue = 999,
+    huntEnabled = false, huntDelay = 4, huntDistance = 6,
     -- esp
     espEnabled = false, espBox = true, espBoxStyle = "Corners", espHealth = true,
     espName = true, espDist = true, espTracer = false, espTracerFrom = "Bottom",
@@ -1441,6 +1449,10 @@ end
 -- ============================================================
 local Overlay = {}
 local Trig = { since = nil, last = 0, vim = nil, vimTried = false }
+local NoRecoil = { lastFireTime = 0, basePitch = nil }
+function NoRecoil.onFire()
+    NoRecoil.lastFireTime = os.clock()
+end
 
 -- ------------------------------------------------------------
 -- Círculos de FOV e marcadores de alvo
@@ -1500,6 +1512,7 @@ function Trig.getVim()
 end
 
 function Trig.fire()
+    NoRecoil.onFire()
     if CFG.trigMethod == "Tool" then
         local tool = equippedTool()
         if tool then
@@ -1547,6 +1560,150 @@ function Trig.step()
     if now - Trig.since >= CFG.trigDelay and now - Trig.last >= 1 / math.max(CFG.trigRate, 1) then
         Trig.last = now
         Trig.fire()
+    end
+end
+
+-- ------------------------------------------------------------
+-- Anti-recoil: não calibrado, não sabe a curva de recoil do jogo. Enquanto o Triggerbot
+-- ou a Caça automática disparam, puxa o pitch da câmera de volta pro que era antes do
+-- primeiro tiro da rajada, numa fração configurável por frame. Só reage a tiros que
+-- passam por Trig.fire() (Triggerbot e Caça); disparo manual (seu próprio clique, sem
+-- Triggerbot ligado) não é detectado aqui porque não há um remote de tiro conhecido.
+-- ------------------------------------------------------------
+function NoRecoil.step(dt)
+    local cam = Workspace.CurrentCamera
+    if not CFG.noRecoilEnabled or not cam then
+        NoRecoil.basePitch = nil
+        return
+    end
+    if os.clock() - NoRecoil.lastFireTime > 0.6 then
+        NoRecoil.basePitch = nil
+        return
+    end
+    local look = cam.CFrame.LookVector
+    local curPitch = math.asin(clamp(look.Y, -1, 1))
+    if not NoRecoil.basePitch then
+        NoRecoil.basePitch = curPitch
+        return
+    end
+    local strength = clamp(CFG.noRecoilStrength, 0, 1)
+    local alpha = 1 - (1 - strength) ^ (clamp(dt, 0.001, 0.1) * 60)
+    local correctedPitch = curPitch + (NoRecoil.basePitch - curPitch) * alpha
+    local flat = Vector3.new(look.X, 0, look.Z)
+    if flat.Magnitude < 0.001 then return end
+    flat = flat.Unit
+    local newLook = flat * math.cos(correctedPitch) + Vector3.new(0, math.sin(correctedPitch), 0)
+    pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, cam.CFrame.Position + newLook) end)
+end
+
+-- ------------------------------------------------------------
+-- Munição infinita: melhor esforço, não inventado. Só funciona se o jogo guardar a
+-- munição num NumberValue/IntValue DENTRO da Tool equipada, com um desses nomes comuns.
+-- Se o jogo controla munição só no servidor (a maioria dos jogos sérios faz isso), isto
+-- não cria munição de verdade: o servidor vai recusar o tiro do mesmo jeito. Use o
+-- Scanner (aprender equip/fire remote) se precisar achar o mecanismo real de recarga.
+-- ------------------------------------------------------------
+local InfAmmo = {}
+local AMMO_VALUE_NAMES = { "Ammo", "Bullets", "Clip", "CurrentAmmo", "AmmoInClip", "Magazine", "MagAmmo", "ClipAmmo", "Rounds" }
+function InfAmmo.step()
+    if not CFG.infiniteAmmoEnabled then return end
+    local tool = equippedTool()
+    if not tool then return end
+    local target = tonumber(CFG.infiniteAmmoValue) or 999
+    for i = 1, #AMMO_VALUE_NAMES do
+        local v = tool:FindFirstChild(AMMO_VALUE_NAMES[i])
+        if v and (v:IsA("IntValue") or v:IsA("NumberValue")) and v.Value < target then
+            pcall(function() v.Value = target end)
+        end
+    end
+end
+
+-- ------------------------------------------------------------
+-- Caça automática: teleporta pro próximo jogador válido (mesmos filtros do Silent/
+-- Triggerbot: time, ForceField, amigos, distância), aponta a câmera pra ele e força
+-- Silent + Triggerbot ligados enquanto durar, restaurando o estado de antes ao desligar.
+-- Não gera o ponto de mira sozinho: deixa o Silent/Trigger existentes, já testados,
+-- fazerem a seleção e o disparo — a Caça só garante que o alvo certo está bem na frente.
+-- ------------------------------------------------------------
+local Hunt = { enabled = false, list = {}, idx = 0, current = nil, since = 0, lastListRefresh = 0,
+               savedSilent = nil, savedTrig = nil }
+
+function Hunt.setToggle(flag, value)
+    local ctl = UI.controls and UI.controls[flag]
+    if ctl then ctl.set(value, true) else CFG[flag] = value end
+end
+
+function Hunt.start()
+    if Hunt.enabled then return end
+    Hunt.enabled = true
+    Hunt.savedSilent, Hunt.savedTrig = CFG.silentEnabled, CFG.trigEnabled
+    Hunt.setToggle("silentEnabled", true)
+    Hunt.setToggle("trigEnabled", true)
+    Hunt.idx, Hunt.current, Hunt.since = 0, nil, 0
+end
+
+function Hunt.stop(restore)
+    if not Hunt.enabled then return end
+    Hunt.enabled = false
+    Hunt.current = nil
+    if restore then
+        if Hunt.savedSilent ~= nil then Hunt.setToggle("silentEnabled", Hunt.savedSilent) end
+        if Hunt.savedTrig ~= nil then Hunt.setToggle("trigEnabled", Hunt.savedTrig) end
+    end
+    Hunt.savedSilent, Hunt.savedTrig = nil, nil
+end
+
+function Hunt.refreshList()
+    local list, players = {}, Players:GetPlayers()
+    for i = 1, #players do
+        if targetParts(players[i]) then list[#list + 1] = players[i] end
+    end
+    Hunt.list = list
+    Hunt.lastListRefresh = os.clock()
+end
+
+function Hunt.advance()
+    if os.clock() - Hunt.lastListRefresh > 1 then Hunt.refreshList() end
+    if #Hunt.list == 0 then
+        Hunt.current = nil
+        return
+    end
+    Hunt.idx = (Hunt.idx % #Hunt.list) + 1
+    Hunt.current = Hunt.list[Hunt.idx]
+    Hunt.since = os.clock()
+end
+
+function Hunt.step()
+    if not CFG.huntEnabled then
+        if Hunt.enabled then Hunt.stop(true) end
+        return
+    end
+    if not Hunt.enabled then Hunt.start() end
+    local _, _, myRoot = charParts(LocalPlayer)
+    if not myRoot then return end
+
+    local curValid = Hunt.current and targetParts(Hunt.current)
+    if not curValid or (os.clock() - Hunt.since) >= math.max(CFG.huntDelay, 0.5) then
+        Hunt.advance()
+    end
+    if not Hunt.current then return end
+
+    local char, hum, tRoot = targetParts(Hunt.current)
+    if not tRoot then
+        Hunt.advance()
+        return
+    end
+    local headPart = char:FindFirstChild("Head")
+    local lookAt = headPart and headPart.Position or (tRoot.Position + Vector3.new(0, 2, 0))
+
+    local dist = clamp(CFG.huntDistance, 3, 30)
+    local desired = tRoot.CFrame * CFrame.new(0, 0, dist)
+    if (myRoot.Position - desired.Position).Magnitude > dist + 4 then
+        pcall(function() myRoot.CFrame = desired end)
+    end
+    local cam = Workspace.CurrentCamera
+    if cam then
+        pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, lookAt) end)
     end
 end
 
@@ -2967,11 +3124,14 @@ local function startLoops()
         safe("overlay", Overlay.update)
         safe("esp", ESP.update)
         safe("fly", Fly.step, dt)
+        safe("hunt", Hunt.step)
         safe("trigger", Trig.step)
+        safe("norecoil", NoRecoil.step, dt)
         safe("flybuttons", Fly.updateButtons)
     end)
     Janitor.connect(RunService.Heartbeat, function(dt)
         safe("speed", Move.speedStep, dt)
+        safe("infammo", InfAmmo.step)
         safe("hud", Hud.update, dt)
     end)
     Janitor.connect(Players.PlayerRemoving, function(p) ESP.remove(p) end)
@@ -2986,6 +3146,7 @@ local function unload()
     Scan.learn = nil
     Scan.capture = false
     Silent.target = nil
+    pcall(Hunt.stop, true)
     pcall(Fly.stop)
     pcall(Move.speedRestore)
     pcall(FPSControl.restore)
@@ -3068,6 +3229,11 @@ local function buildTabs()
     a:Toggle({ name = "Ignorar quem tem ForceField", flag = "tgtIgnoreFF" })
     a:Toggle({ name = "Ignorar amigos do Roblox", flag = "tgtIgnoreFriends" })
     a:Slider({ name = "Distância máxima do alvo (0 = ilimitada)", flag = "tgtMaxDist", min = 0, max = 50000, step = 250, suffix = " studs" })
+    a:Section("Caça automática (teleporta + Silent + Trigger)")
+    a:Toggle({ name = "Ativar Caça automática", flag = "huntEnabled" })
+    a:Slider({ name = "Tempo por alvo", flag = "huntDelay", min = 1, max = 15, step = 0.5, suffix = " s" })
+    a:Slider({ name = "Distância do teleport", flag = "huntDistance", min = 3, max = 30, step = 1, suffix = " studs" })
+    a:Label("Teleporta pra perto de cada jogador válido (mesmos filtros acima), um de cada vez, apontando a câmera pra ele. Liga o Silent e o Triggerbot sozinho enquanto estiver ativa e devolve o estado de antes ao desligar.")
 
     -- ===================== SILENT =====================
     local s = UI.newTab("Silent")
@@ -3162,6 +3328,12 @@ local function buildTabs()
 
     -- ===================== ARMAS =====================
     local w = UI.newTab("Armas")
+    w:Section("Combate")
+    w:Toggle({ name = "Anti-recoil", flag = "noRecoilEnabled" })
+    w:Slider({ name = "Força do anti-recoil", flag = "noRecoilStrength", min = 0.1, max = 1, step = 0.05 })
+    w:Toggle({ name = "Munição infinita (melhor esforço)", flag = "infiniteAmmoEnabled" })
+    w:Slider({ name = "Valor da munição", flag = "infiniteAmmoValue", min = 50, max = 9999, step = 50 })
+    w:Label("Anti-recoil: não calibrado pro jogo específico; só reage a tiros do Triggerbot/Caça automática, não a tiro manual seu. Munição infinita: só funciona se o jogo guardar a munição num Value dentro da Tool; se for só no servidor, não cria munição de verdade.")
     w:Section("Tools")
     w:Button({ name = "Clonar Tools do jogo pro Backpack", callback = Weapons.cloneAll })
     w:Button({ name = "Equipar a próxima Tool do Backpack", callback = Weapons.equipNext })
@@ -3286,29 +3458,29 @@ local function buildTabs()
 end
 
 -- ===================== INICIALIZAÇÃO =====================
-bootStatus("SOUSA MODS v1.16 - criando interface...")
+bootStatus("SOUSA MODS v1.17 - criando interface...")
 UI.init()
 Env.notifyError = function(tag, e)
     UI.notify("Erro: " .. tag, string.sub(e, 1, 150), 6, true)
 end
-bootStatus("SOUSA MODS v1.16 - interface criada; montando recursos...")
+bootStatus("SOUSA MODS v1.17 - interface criada; montando recursos...")
 Overlay.build()
 Fly.buildButtons()
 Fly.bindInputs()
 Move.bindInputs()
-bootStatus("SOUSA MODS v1.16 - montando abas...")
+bootStatus("SOUSA MODS v1.17 - montando abas...")
 buildTabs()
-bootStatus("SOUSA MODS v1.16 - conectando atualizações...")
+bootStatus("SOUSA MODS v1.17 - conectando atualizações...")
 startLoops()
 Fly.ensureControls()
 genv.SousaMods = { Unload = unload, Config = CFG, Version = VERSION }
 UI.notify("Sousa Mods v" .. VERSION, "Interface carregada.", 5, true)
-bootStatus("SOUSA MODS v1.16 - CARREGADO. Menu pronto.")
+bootStatus("SOUSA MODS v1.17 - CARREGADO. Menu pronto.")
 task.delay(2, function() pcall(function() if Boot.gui then Boot.gui:Destroy() end end) end)
 
 end
 
-bootStatus("SOUSA MODS v1.16 - iniciando...")
+bootStatus("SOUSA MODS v1.17 - iniciando...")
 warn("[Sousa Mods] v1.16: início da execução")
 local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
