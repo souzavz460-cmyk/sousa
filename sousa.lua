@@ -22,7 +22,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.17"
+local VERSION = "1.18"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -148,6 +148,7 @@ local DEFAULTS = {
     infiniteAmmoEnabled = false, infiniteAmmoValue = 999,
     noReloadEnabled = false, noReloadValue = 999,
     uiAccentColor = Color3.fromRGB(240, 52, 10),
+    hitboxEnabled = false, hitboxScale = 1.5,
     huntEnabled = false, huntDelay = 4, huntDistance = 6,
     espTeams = true, espMaxDist = 0,
     speedEnabled = false, speedValue = 60, speedMode = "WalkSpeed", speedRamp = 0,
@@ -2183,28 +2184,183 @@ function Fly.bindInputs()
     end)
 end
 
-function Move.tpNearest()
+local function getLocalCharacterRoot()
     local char = LocalPlayer.Character
-    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not char then return nil, nil end
+    local root = char:FindFirstChild("HumanoidRootPart") or findCharacterRoot(char)
+    if not root or not root:IsA("BasePart") then return char, nil end
+    return char, root
+end
+
+function Move.teleportTo(cframe, description)
+    local char, root = getLocalCharacterRoot()
+    if not char or not root then
+        notify("Teleport", "Seu personagem ainda não carregou.")
+        return false
+    end
+    local ok, err = pcall(function()
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        char:PivotTo(cframe)
+    end)
+    if not ok then
+        notify("Teleport", "Não foi possível teleportar: " .. tostring(err))
+        return false
+    end
+    notify("Teleport", description or "Destino alcançado.")
+    return true
+end
+
+function Move.savePosition()
+    local _, root = getLocalCharacterRoot()
     if not root then
-        notify("Teleport", "Seu personagem não está carregado.")
+        notify("Teleport", "Seu personagem ainda não carregou.")
+        return
+    end
+    Move.savedTeleportCFrame = root.CFrame
+    notify("Teleport", "Posição atual salva. Use 'Voltar à posição salva'.")
+end
+
+function Move.tpSaved()
+    if not Move.savedTeleportCFrame then
+        notify("Teleport", "Salve uma posição antes de voltar.")
+        return
+    end
+    Move.teleportTo(Move.savedTeleportCFrame, "Você voltou à posição salva.")
+end
+
+function Move.tpPlayer(playerName)
+    local target
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and (plr.Name == playerName or plr.DisplayName == playerName) then
+            target = plr
+            break
+        end
+    end
+    local targetRoot
+    if target then
+        local _, _, foundRoot = charParts(target)
+        targetRoot = foundRoot
+    end
+    if not targetRoot then
+        notify("Teleport", "Jogador não encontrado ou sem personagem vivo.")
+        return
+    end
+    Move.teleportTo(targetRoot.CFrame * CFrame.new(0, 0, 4), "Teleportado até " .. target.Name .. ".")
+end
+
+function Move.tpNearest()
+    local _, root = getLocalCharacterRoot()
+    if not root then
+        notify("Teleport", "Seu personagem ainda não carregou.")
         return
     end
     local best, bestD
-    local list = Players:GetPlayers()
-    for i = 1, #list do
-        local c, _, r = targetParts(list[i])
-        if c then
-            local d = (r.Position - root.Position).Magnitude
-            if not bestD or d < bestD then best, bestD = r, d end
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local _, _, targetRoot = targetParts(plr)
+        if targetRoot then
+            local d = (targetRoot.Position - root.Position).Magnitude
+            if not bestD or d < bestD then best, bestD = targetRoot, d end
         end
     end
     if not best then
-        notify("Teleport", "Nenhum inimigo válido encontrado.")
+        notify("Teleport", "Nenhum jogador válido encontrado.")
         return
     end
-    root.CFrame = best.CFrame * CFrame.new(0, 0, 4)
-    notify("Teleport", string.format("Teleportado (%d studs).", math.floor(bestD)))
+    Move.teleportTo(best.CFrame * CFrame.new(0, 0, 4), string.format("Teleportado até o mais próximo (%d studs).", math.floor(bestD)))
+end
+
+function Move.tpRandom()
+    local candidates = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        local _, _, root = targetParts(plr)
+        if root then candidates[#candidates + 1] = { player = plr, root = root } end
+    end
+    if #candidates == 0 then
+        notify("Teleport", "Não há jogadores válidos para escolher.")
+        return
+    end
+    local choice = candidates[math.random(1, #candidates)]
+    Move.teleportTo(choice.root.CFrame * CFrame.new(0, 0, 4), "Destino aleatório: " .. choice.player.Name .. ".")
+end
+
+function Move.tpSpawn()
+    local spawnPart
+    local _, localRoot = getLocalCharacterRoot()
+    local bestDistance = math.huge
+    for _, obj in ipairs(Workspace:GetDescendants()) do
+        if obj:IsA("SpawnLocation") then
+            local d = localRoot and (obj.Position - localRoot.Position).Magnitude or 0
+            if d < bestDistance then
+                spawnPart, bestDistance = obj, d
+            end
+        end
+    end
+    if not spawnPart then
+        notify("Teleport", "Nenhum SpawnLocation foi encontrado neste mapa.")
+        return
+    end
+    Move.teleportTo(spawnPart.CFrame * CFrame.new(0, 4, 0), "Teleportado para o spawn.")
+end
+
+-- Expansão de hitbox apenas no cliente: a alteração não muda a autoridade do servidor.
+local Hitbox = {
+    originals = setmetatable({}, { __mode = "k" }),
+    boxes = setmetatable({}, { __mode = "k" }),
+    lastUpdate = 0,
+}
+
+function Hitbox.restoreAll()
+    for part, originalSize in pairs(Hitbox.originals) do
+        if part and part.Parent then
+            pcall(function() part.Size = originalSize end)
+        end
+    end
+    for _, box in pairs(Hitbox.boxes) do
+        if box then pcall(function() box:Destroy() end) end
+    end
+    Hitbox.originals = setmetatable({}, { __mode = "k" })
+    Hitbox.boxes = setmetatable({}, { __mode = "k" })
+end
+
+function Hitbox.step(force)
+    if not CFG.hitboxEnabled then
+        if next(Hitbox.originals) ~= nil or next(Hitbox.boxes) ~= nil then
+            Hitbox.restoreAll()
+        end
+        return
+    end
+    local now = os.clock()
+    if not force and now - Hitbox.lastUpdate < 0.12 then return end
+    Hitbox.lastUpdate = now
+    local scale = clamp(tonumber(CFG.hitboxScale) or 1.5, 0.5, 4)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer then
+            local char = plr.Character
+            local hum = char and char:FindFirstChildOfClass("Humanoid")
+            local root = char and char:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health > 0 and root and root:IsA("BasePart") then
+                if not Hitbox.originals[root] then
+                    Hitbox.originals[root] = root.Size
+                end
+                local baseSize = Hitbox.originals[root]
+                pcall(function()
+                    root.Size = baseSize * scale
+                end)
+                local box = Hitbox.boxes[root]
+                if not box or not box.Parent then
+                    box = Instance.new("SelectionBox")
+                    box.Name = "SousaModsHitboxPreview"
+                    box.Adornee = root
+                    box.LineThickness = 0.035
+                    box.SurfaceTransparency = 1
+                    box.Parent = root
+                    Hitbox.boxes[root] = box
+                end
+                box.Color3 = CFG.uiAccentColor or Color3.fromRGB(240, 52, 10)
+            end
+        end
+    end
 end
 
 -- ============================================================
@@ -2362,6 +2518,11 @@ function Config.apply(key, v)
             UI.accent = v
             if UI.applyPanelAccent then pcall(UI.applyPanelAccent, v) end
         end
+    elseif key == "hitboxEnabled" then
+        if v then pcall(Hitbox.step, true) else pcall(Hitbox.restoreAll) end
+    elseif key == "hitboxScale" then
+        Hitbox.lastUpdate = 0
+        if CFG.hitboxEnabled then pcall(Hitbox.step, true) end
     end
 end
 
@@ -2447,9 +2608,12 @@ local function startLoops()
     Janitor.connect(RunService.Heartbeat, function(dt)
         safe("speed", Move.speedStep, dt)
         safe("infammo", InfAmmo.step)
+        safe("hitbox", Hitbox.step)
         safe("hud", Hud.update, dt)
     end)
-    Janitor.connect(Players.PlayerRemoving, function(p) ESP.remove(p) end)
+    Janitor.connect(Players.PlayerRemoving, function(p)
+        ESP.remove(p)
+    end)
 end
 
 local function unload()
@@ -2463,6 +2627,7 @@ local function unload()
     pcall(Move.speedRestore)
     pcall(FPSControl.restore)
     pcall(ScreenStretch.setEnabled, false)
+    pcall(Hitbox.restoreAll)
     pcall(ESP.clear)
     Janitor.clean()
     if type(genv.SousaMods) == "table" and genv.SousaMods.Unload == unload then genv.SousaMods = nil end
@@ -2486,13 +2651,14 @@ genv.SousaMods = {
     Diag = Diag,
     Scan = Scan,
     Move = Move,
+    Hitbox = Hitbox,
     Weapons = Weapons,
     SaveConfig = Config.save,
     LoadConfig = Config.load,
     ResetConfig = Config.reset,
 }
 -- ============================================================
--- Interface (Sousa UI 1.17.1)
+-- Interface (Sousa UI 1.18)
 -- ============================================================
 local uiOk = safe("interface", function()
 local unloadMods = unload
@@ -2665,6 +2831,47 @@ local screenGui = make("ScreenGui", {
 	DisplayOrder = 50,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
+
+-- Perfil do usuário no canto superior esquerdo.
+local profileCard = frame(screenGui, {
+    Name = "SousaUserProfile",
+    Position = UDim2.fromOffset(12, 12),
+    Size = UDim2.fromOffset(184, 48),
+    BackgroundColor3 = THEME.card,
+    Visible = false,
+    ZIndex = 10,
+})
+addCorner(profileCard, 10)
+addStroke(profileCard, THEME.accent, 1.3, 0.2)
+local profileImage = make("ImageLabel", {
+    Position = UDim2.fromOffset(5, 5),
+    Size = UDim2.fromOffset(38, 38),
+    BackgroundColor3 = THEME.window,
+    Image = "",
+    ZIndex = 11,
+}, profileCard)
+addCorner(profileImage, 100)
+local profileDisplay = label(profileCard, player.DisplayName or player.Name, {
+    Position = UDim2.fromOffset(50, 5),
+    Size = UDim2.new(1, -56, 0, 19),
+    FontFace = FONT.bold,
+    TextSize = 13,
+    TextColor3 = THEME.text,
+    ZIndex = 11,
+})
+local profileUsername = label(profileCard, "@" .. player.Name, {
+    Position = UDim2.fromOffset(50, 24),
+    Size = UDim2.new(1, -56, 0, 16),
+    TextSize = 11,
+    TextColor3 = THEME.muted,
+    ZIndex = 11,
+})
+task.spawn(function()
+    local ok, imageUrl = pcall(function()
+        return Players:GetUserThumbnailAsync(player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size100x100)
+    end)
+    if ok and profileImage and profileImage.Parent then profileImage.Image = imageUrl end
+end)
 
 local function applyAccent(color)
 	if typeof(color) ~= "Color3" then return end
@@ -3372,6 +3579,19 @@ local brand = label(sidebar, "SOUSA\nMODS", {
 	ZIndex = 2,
 })
 
+-- Pequenos detalhes de inverno/natal, sem interferir nos controles.
+label(mainBody, "❄", {
+    Position = UDim2.fromOffset(7, 5), Size = UDim2.fromOffset(18, 18),
+    TextSize = 15, TextColor3 = Color3.fromRGB(120, 205, 255),
+    TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 4,
+})
+label(mainFrame, "❄  ✦  🎄", {
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -8, 0, -12),
+    Size = UDim2.fromOffset(78, 16), TextSize = 12,
+    TextColor3 = Color3.fromRGB(245, 205, 95),
+    TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 4,
+})
+
 local header = frame(mainBody, {
 	Position = UDim2.fromOffset(SIDE + 11, 10),
 	Size = UDim2.new(1, -(SIDE + 21), 0, 46),
@@ -3583,8 +3803,19 @@ end)
 -- CONTEÚDO DAS ABAS (apenas visual)
 -- =====================
 
-local aimbot = createTab("Aimbot", "grid", "Em manutenção.")
-addButton(aimbot, "Temporariamente indisponível", THEME.muted, function() end)
+local aimbot = createTab("Aimbot", "grid", "Em Breve!")
+addButton(aimbot, "EM BREVE!", THEME.muted, function() end)
+
+local hitbox = createTab("Hitbox", "box", "Ajuste visual local do tamanho do alvo.")
+addToggle(hitbox, "Ativar hitbox local", CFG.hitboxEnabled, function(on)
+    Config.apply("hitboxEnabled", on)
+end)
+addSlider(hitbox, "Aumentar / diminuir hitbox", 0.5, 4, CFG.hitboxScale, 0.1, "x", function(v)
+    Config.apply("hitboxScale", v)
+end)
+addButton(hitbox, "Sobre a hitbox local", THEME.muted, function()
+    notify("Hitbox local", "A alteração é apenas no cliente; o servidor ainda decide os acertos registrados.")
+end)
 
 local trig = createTab("Trigger", "grid", "Controles de disparo.")
 addToggle(trig, "Ativar Triggerbot", false, function(on) Config.apply("trigEnabled", on) end)
@@ -3643,7 +3874,6 @@ addDropdown(mover, "Modo da velocidade", { "WalkSpeed", "Velocity" }, "WalkSpeed
 addSlider(mover, "Velocidade alvo", 16, 250, 60, 1, "", function(v) Config.apply("speedValue", v) end)
 addSlider(mover, "Rampa de aceleração", 0, 3, 0, 0.1, "s", function(v) Config.apply("speedRamp", v) end)
 addSlider(mover, "Multiplicador sprint", 1, 3, 1.5, 0.1, "x", function(v) Config.apply("speedSprintMult", v) end)
-addButton(mover, "Teleportar mais próximo", THEME.text, function() Move.tpNearest() end)
 
 local armas = createTab("Armas", "box", "Combate e Tools.")
 addToggle(armas, "Anti-recoil", false, function(on) Config.apply("noRecoilEnabled", on) end)
@@ -3655,79 +3885,281 @@ addSlider(armas, "Munição mantida (No Reload)", 1, 9999, 999, 50, "", function
 addButton(armas, "Clonar Tools", THEME.text, function() Weapons.cloneAll() end)
 addButton(armas, "Equipar próxima Tool", THEME.text, function() Weapons.equipNext() end)
 
-local tema = createTab("Tema", "gear", "Personalize a cor principal da interface.")
-local themeHexBox
-local themePresets = {
-	["Vermelho"] = Color3.fromRGB(240, 52, 10),
-	["Laranja"] = Color3.fromRGB(255, 140, 0),
-	["Azul"] = Color3.fromRGB(55, 145, 255),
-	["Verde"] = Color3.fromRGB(45, 195, 125),
-	["Ciano"] = Color3.fromRGB(35, 195, 210),
-	["Roxo"] = Color3.fromRGB(139, 86, 255),
-}
-addDropdown(tema, "Paleta de destaque", { "Vermelho", "Laranja", "Azul", "Verde", "Ciano", "Roxo" }, "Personalizada", function(option)
-	local color = themePresets[option]
-	if color then
-		Config.apply("uiAccentColor", color)
-		if themeHexBox then themeHexBox.Text = color:ToHex() end
-	end
+local teleport = createTab("Teleport", "box", "Cinco destinos rápidos.")
+local tpPlayerOptions = {}
+for _, plr in ipairs(Players:GetPlayers()) do
+    if plr ~= player then tpPlayerOptions[#tpPlayerOptions + 1] = plr.Name end
+end
+table.sort(tpPlayerOptions)
+if #tpPlayerOptions == 0 then tpPlayerOptions = { "Sem jogadores" } end
+local selectedTeleportPlayer = tpPlayerOptions[1]
+addDropdown(teleport, "Jogador de destino", tpPlayerOptions, selectedTeleportPlayer, function(option)
+    selectedTeleportPlayer = option
+end)
+addButton(teleport, "1 · Teleportar ao jogador escolhido", THEME.text, function()
+    if selectedTeleportPlayer == "Sem jogadores" then
+        notify("Teleport", "Não há outro jogador no servidor.")
+    else
+        Move.tpPlayer(selectedTeleportPlayer)
+    end
+end)
+addButton(teleport, "2 · Teleportar ao mais próximo", THEME.text, function()
+    Move.tpNearest()
+end)
+addButton(teleport, "3 · Teleportar a jogador aleatório", THEME.text, function()
+    Move.tpRandom()
+end)
+addButton(teleport, "4 · Teleportar para o Spawn", THEME.text, function()
+    Move.tpSpawn()
+end)
+addButton(teleport, "Salvar posição atual", THEME.accent, function()
+    Move.savePosition()
+end)
+addButton(teleport, "5 · Voltar à posição salva", THEME.text, function()
+    Move.tpSaved()
 end)
 
-local hexWrap = frame(tema, {
-	Size = UDim2.new(1, 0, 0, 58),
-	BackgroundTransparency = 1,
-	LayoutOrder = #tema:GetChildren(),
+local info = createTab("Info", "gear", "Criador, personalização e visual de jogadores.")
+local creatorCard = frame(info, {
+    Size = UDim2.new(1, 0, 0, 62),
+    BackgroundColor3 = THEME.card,
+    LayoutOrder = 1,
+})
+addCorner(creatorCard, 8)
+addStroke(creatorCard, THEME.stroke, 1, 0.35)
+label(creatorCard, "SOUSA MODS  ·  v" .. VERSION, {
+    Position = UDim2.fromOffset(12, 7),
+    Size = UDim2.new(1, -24, 0, 20),
+    FontFace = FONT.bold, TextSize = 15, TextColor3 = THEME.accent,
+})
+label(creatorCard, "Criador: Sousa  |  Obrigado por usar!", {
+    Position = UDim2.fromOffset(12, 30),
+    Size = UDim2.new(1, -24, 0, 18),
+    TextSize = 12, TextColor3 = THEME.muted,
+})
+
+label(info, "PERSONALIZAÇÃO DA INTERFACE", {
+    Size = UDim2.new(1, 0, 0, 20), FontFace = FONT.bold,
+    TextSize = 13, TextColor3 = THEME.text, LayoutOrder = 2,
+})
+local themeHexBox
+local function chooseThemeColor(color)
+    Config.apply("uiAccentColor", color)
+    if themeHexBox then themeHexBox.Text = color:ToHex():upper() end
+end
+local colorPresets = {
+    { name = "Vermelho · FF0000", color = Color3.fromRGB(255, 0, 0) },
+    { name = "Roxo · 8B56FF", color = Color3.fromRGB(139, 86, 255) },
+    { name = "Amarelo · FFD700", color = Color3.fromRGB(255, 215, 0) },
+    { name = "Azul · 3791FF", color = Color3.fromRGB(55, 145, 255) },
+    { name = "Verde · 2DC37D", color = Color3.fromRGB(45, 195, 125) },
+    { name = "Laranja · FF8C00", color = Color3.fromRGB(255, 140, 0) },
+}
+for _, preset in ipairs(colorPresets) do
+    local presetName, presetColor = preset.name, preset.color
+    addButton(info, "●  " .. presetName, presetColor, function()
+        chooseThemeColor(presetColor)
+    end)
+end
+
+local hexWrap = frame(info, {
+    Size = UDim2.new(1, 0, 0, 58),
+    BackgroundTransparency = 1,
+    LayoutOrder = #info:GetChildren(),
 })
 label(hexWrap, "Cor personalizada (HEX)", {
-	Position = UDim2.fromOffset(2, 0),
-	Size = UDim2.new(1, -2, 0, 16),
+    Position = UDim2.fromOffset(2, 0),
+    Size = UDim2.new(1, -2, 0, 16),
 })
 local hexField = frame(hexWrap, {
-	Position = UDim2.fromOffset(0, 20),
-	Size = UDim2.new(1, 0, 0, 36),
-	BackgroundColor3 = THEME.card,
+    Position = UDim2.fromOffset(0, 20),
+    Size = UDim2.new(1, 0, 0, 36),
+    BackgroundColor3 = THEME.card,
 })
 addCorner(hexField, 6)
 addStroke(hexField, THEME.stroke, 1, 0.35)
 themeHexBox = make("TextBox", {
-	Position = UDim2.fromOffset(10, 0),
-	Size = UDim2.new(1, -20, 1, 0),
-	BackgroundTransparency = 1,
-	BorderSizePixel = 0,
-	ClearTextOnFocus = false,
-	Text = THEME.accent:ToHex(),
-	PlaceholderText = "F0340A",
-	PlaceholderColor3 = THEME.muted,
-	TextColor3 = THEME.text,
-	FontFace = FONT.bold,
-	TextSize = 14,
-	TextXAlignment = Enum.TextXAlignment.Left,
+    Position = UDim2.fromOffset(10, 0),
+    Size = UDim2.new(1, -20, 1, 0),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ClearTextOnFocus = false,
+    Text = THEME.accent:ToHex():upper(),
+    PlaceholderText = "FF0000",
+    PlaceholderColor3 = THEME.muted,
+    TextColor3 = THEME.text,
+    FontFace = FONT.bold,
+    TextSize = 14,
+    TextXAlignment = Enum.TextXAlignment.Left,
 }, hexField)
 UI.updateThemeHex = function(color)
-	if themeHexBox and themeHexBox.Parent then
-		themeHexBox.Text = color:ToHex()
-	end
+    if themeHexBox and themeHexBox.Parent then
+        themeHexBox.Text = color:ToHex():upper()
+    end
 end
+addButton(info, "Aplicar código HEX", THEME.accent, function()
+    local hex = trim(themeHexBox.Text):gsub("^#", "")
+    if not hex:match("^%x%x%x%x%x%x$") then
+        notify("Info", "Digite seis caracteres HEX, por exemplo FF0000.")
+        return
+    end
+    local color = Color3.fromRGB(
+        tonumber(hex:sub(1, 2), 16),
+        tonumber(hex:sub(3, 4), 16),
+        tonumber(hex:sub(5, 6), 16)
+    )
+    chooseThemeColor(color)
+end)
+addButton(info, "Restaurar cor padrão", THEME.text, function()
+    chooseThemeColor(DEFAULTS.uiAccentColor)
+end)
 
-addButton(tema, "Aplicar cor HEX", THEME.accent, function()
-	local hex = trim(themeHexBox.Text):gsub("^#", "")
-	if not hex:match("^%x%x%x%x%x%x$") then
-		notify("Tema", "Use seis dígitos HEX, por exemplo F0340A.")
-		return
-	end
-	local color = Color3.fromRGB(
-		tonumber(hex:sub(1, 2), 16),
-		tonumber(hex:sub(3, 4), 16),
-		tonumber(hex:sub(5, 6), 16)
-	)
-	Config.apply("uiAccentColor", color)
-	themeHexBox.Text = color:ToHex()
+label(info, "VISUALIZAR / COPIAR SKIN", {
+    Size = UDim2.new(1, 0, 0, 20), FontFace = FONT.bold,
+    TextSize = 13, TextColor3 = THEME.text, LayoutOrder = #info:GetChildren(),
+})
+local skinPlayerOptions = {}
+for _, plr in ipairs(Players:GetPlayers()) do
+    if plr ~= player then skinPlayerOptions[#skinPlayerOptions + 1] = plr.Name end
+end
+table.sort(skinPlayerOptions)
+if #skinPlayerOptions == 0 then skinPlayerOptions = { "Sem jogadores" } end
+local selectedSkinPlayer = skinPlayerOptions[1]
+
+local skinCard = frame(info, {
+    Size = UDim2.new(1, 0, 0, 154),
+    BackgroundColor3 = THEME.card,
+    LayoutOrder = #info:GetChildren(),
+})
+addCorner(skinCard, 8)
+addStroke(skinCard, THEME.stroke, 1, 0.35)
+local skinViewport = make("ViewportFrame", {
+    Position = UDim2.fromOffset(7, 7),
+    Size = UDim2.fromOffset(108, 140),
+    BackgroundColor3 = THEME.window,
+    BackgroundTransparency = 0.1,
+    BorderSizePixel = 0,
+    Ambient = Color3.fromRGB(190, 190, 190),
+    LightColor = Color3.fromRGB(255, 255, 255),
+    LightDirection = Vector3.new(-1, -1, -1),
+}, skinCard)
+addCorner(skinViewport, 6)
+local skinWorld = Instance.new("WorldModel")
+skinWorld.Parent = skinViewport
+local skinCamera = Instance.new("Camera")
+skinCamera.FieldOfView = 35
+skinCamera.Parent = skinViewport
+skinViewport.CurrentCamera = skinCamera
+local skinNameLabel = label(skinCard, "Nenhum jogador selecionado", {
+    Position = UDim2.fromOffset(124, 14),
+    Size = UDim2.new(1, -132, 0, 32),
+    FontFace = FONT.bold, TextSize = 13, TextWrapped = true,
+})
+local skinStatus = label(skinCard, "Escolha alguém para carregar a aparência.", {
+    Position = UDim2.fromOffset(124, 48),
+    Size = UDim2.new(1, -132, 0, 44),
+    TextSize = 11, TextWrapped = true, TextColor3 = THEME.muted,
+})
+local skinLoadToken = 0
+local function findPlayerByName(name)
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player and plr.Name == name then return plr end
+    end
+    return nil
+end
+local function updateSkinPreview(name)
+    selectedSkinPlayer = name
+    skinLoadToken = skinLoadToken + 1
+    local token = skinLoadToken
+    local target = findPlayerByName(name)
+    skinNameLabel.Text = target and (target.DisplayName .. "  (@" .. target.Name .. ")") or "Nenhum jogador selecionado"
+    skinStatus.Text = target and "Carregando modelo 3D da skin..." or "Entre em um servidor com outros jogadores."
+    for _, child in ipairs(skinWorld:GetChildren()) do child:Destroy() end
+    if not target then return end
+    task.spawn(function()
+        local model
+        local okDescription, description = pcall(function()
+            return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
+        end)
+        if okDescription and description then
+            local targetHumanoid = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+            local rigType = targetHumanoid and targetHumanoid.RigType or Enum.HumanoidRigType.R15
+            local okModel, result = pcall(function()
+                return Players:CreateHumanoidModelFromDescriptionAsync(description, rigType)
+            end)
+            if okModel then model = result end
+        end
+        if not model and target.Character then
+            pcall(function() model = target.Character:Clone() end)
+        end
+        if token ~= skinLoadToken or not alive then
+            if model then model:Destroy() end
+            return
+        end
+        if not model then
+            skinStatus.Text = "Não foi possível montar a prévia desta skin."
+            return
+        end
+        for _, obj in ipairs(model:GetDescendants()) do
+            if obj:IsA("Script") or obj:IsA("LocalScript") then
+                obj:Destroy()
+            elseif obj:IsA("BasePart") then
+                obj.Anchored = true
+                obj.CanCollide = false
+            end
+        end
+        model.Parent = skinWorld
+        model:PivotTo(CFrame.new(0, 0, 0))
+        local boundsCFrame, boundsSize = model:GetBoundingBox()
+        local focus = boundsCFrame.Position + Vector3.new(0, boundsSize.Y * 0.05, 0)
+        local distance = math.max(boundsSize.Magnitude * 1.45, 6)
+        skinCamera.CFrame = CFrame.lookAt(focus + Vector3.new(0, boundsSize.Y * 0.08, distance), focus)
+        skinStatus.Text = "Prévia 3D carregada. O botão abaixo tenta copiar o visual localmente."
+    end)
+end
+addDropdown(info, "Alvo da skin", skinPlayerOptions, selectedSkinPlayer, function(option)
+    updateSkinPreview(option)
 end)
-addButton(tema, "Restaurar cor padrão", THEME.text, function()
-	local color = DEFAULTS.uiAccentColor
-	Config.apply("uiAccentColor", color)
-	themeHexBox.Text = color:ToHex()
+addButton(info, "Atualizar prévia da skin", THEME.text, function()
+    updateSkinPreview(selectedSkinPlayer)
 end)
+addButton(info, "Copiar skin selecionada (local)", THEME.accent, function()
+    local target = findPlayerByName(selectedSkinPlayer)
+    if not target then
+        notify("Skin", "Selecione um jogador válido primeiro.")
+        return
+    end
+    task.spawn(function()
+        local okDescription, description = pcall(function()
+            return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
+        end)
+        if not okDescription or not description then
+            notify("Skin", "Não consegui carregar a aparência desse jogador.")
+            return
+        end
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        if not humanoid then
+            notify("Skin", "Seu personagem ainda não carregou.")
+            return
+        end
+        local okApply, applyErr = pcall(function()
+            if humanoid.ApplyDescriptionResetAsync then
+                humanoid:ApplyDescriptionResetAsync(description)
+            elseif humanoid.ApplyDescriptionReset then
+                humanoid:ApplyDescriptionReset(description)
+            else
+                error("API de aplicação de aparência indisponível")
+            end
+        end)
+        if okApply then
+            notify("Skin", "Visual aplicado localmente. O servidor pode restaurar sua aparência original.")
+        else
+            notify("Skin", "A experiência bloqueou a aplicação local: " .. tostring(applyErr))
+        end
+    end)
+end)
+updateSkinPreview(selectedSkinPlayer)
 
 local scanner = createTab("Scanner", "box", "Diagnóstico.")
 addButton(scanner, "Diagnóstico de jogadores", THEME.text, function() Diag.report() end)
@@ -3764,6 +4196,7 @@ local function abrirPainel()
 	if not alive then return end
 	keyFrame.Visible = false
 	bubble.Visible = true
+	profileCard.Visible = true
 	mainFrame.Visible = true
 end
 
@@ -3790,7 +4223,7 @@ end))
 -- =====================
 -- INIT
 -- =====================
-selectTab("Trigger")
+selectTab("Info")
 fitWindow(true)
 
 end)
@@ -3804,6 +4237,3 @@ end)
 if not ok then
     warn("[Sousa Mods] ERRO AO CARREGAR: " .. tostring(err))
 end
-
-
-
