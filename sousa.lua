@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.18.1  (Luau, mobile UI) - Holiday Patch
+    SOUSA MODS v1.18.2  (Luau, mobile UI) - Christmas Lighting Patch
     Versão sem Aimbot. ESP, HUD e avisos trazidos da versão completa.
 ]]
 
@@ -22,7 +22,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.18.1"
+local VERSION = "1.18.2"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -2658,9 +2658,9 @@ genv.SousaMods = {
     ResetConfig = Config.reset,
 }
 -- ============================================================
--- Interface (Sousa UI 1.18)
+-- Interface (Sousa UI 1.18.2)
 -- ============================================================
-local uiOk = safe("interface", function()
+local uiOk = safe("interface v1.18.2", function()
 local unloadMods = unload
 
 -- Sousa Mods UI v2 · Luau puro · foco mobile
@@ -2833,37 +2833,86 @@ local screenGui = make("ScreenGui", {
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
 
--- Perfil do usuário no canto superior esquerdo.
+-- Efeitos cinematográficos locais: blur de transição e brilho suave.
+-- São criados com nomes próprios e removidos no Unload.
+local interfaceBlur = Instance.new("BlurEffect")
+interfaceBlur.Name = "SousaMods_InterfaceBlur"
+interfaceBlur.Size = 0
+interfaceBlur.Enabled = true
+interfaceBlur.Parent = Lighting
+
+local interfaceBloom = Instance.new("BloomEffect")
+interfaceBloom.Name = "SousaMods_InterfaceBloom"
+interfaceBloom.Intensity = 0.22
+interfaceBloom.Size = 22
+interfaceBloom.Threshold = 1.35
+interfaceBloom.Enabled = false
+interfaceBloom.Parent = Lighting
+
+local interfaceColor = Instance.new("ColorCorrectionEffect")
+interfaceColor.Name = "SousaMods_InterfaceGlow"
+interfaceColor.Brightness = 0.025
+interfaceColor.Contrast = 0.045
+interfaceColor.Saturation = 0.04
+interfaceColor.TintColor = Color3.fromRGB(255, 247, 238)
+interfaceColor.Enabled = false
+interfaceColor.Parent = Lighting
+
+local mainFrame -- forward declaration for the transition effect callback
+local function setInterfaceLighting(open)
+    if not interfaceBlur.Parent then return end
+    interfaceBlur.Enabled = true
+    TweenService:Create(interfaceBlur, TweenInfo.new(open and 0.28 or 0.22, Enum.EasingStyle.Quint, Enum.EasingDirection.Out), {
+        Size = open and 6 or 0,
+    }):Play()
+    interfaceBloom.Enabled = open
+    interfaceColor.Enabled = open
+    if not open then
+        task.delay(0.26, function()
+            if alive and (not mainFrame or not mainFrame.Visible) then
+                interfaceBlur.Enabled = false
+            end
+        end)
+    end
+end
+
+-- Perfil do usuário: criado aqui e reparentado para dentro da sidebar do painel.
 local profileCard = frame(screenGui, {
     Name = "SousaUserProfile",
-    Position = UDim2.fromOffset(12, 12),
-    Size = UDim2.fromOffset(208, 58),
+    Position = UDim2.fromOffset(6, 8),
+    Size = UDim2.fromOffset(82, 104),
     BackgroundColor3 = THEME.card,
-    Visible = false,
+    Visible = true,
     ZIndex = 10,
 })
 addCorner(profileCard, 10)
-addStroke(profileCard, THEME.accent, 1.3, 0.2)
+addStroke(profileCard, Color3.fromRGB(255, 232, 192), 1.5, 0.14)
+addGradient(profileCard, Color3.fromRGB(40, 48, 62), Color3.fromRGB(18, 28, 43), 90)
 local profileImage = make("ImageLabel", {
-    Position = UDim2.fromOffset(6, 6),
-    Size = UDim2.fromOffset(46, 46),
+    AnchorPoint = Vector2.new(0.5, 0),
+    Position = UDim2.new(0.5, 0, 0, 7),
+    Size = UDim2.fromOffset(44, 44),
     BackgroundColor3 = THEME.window,
     Image = "",
     ZIndex = 11,
 }, profileCard)
 addCorner(profileImage, 100)
 local profileDisplay = label(profileCard, player.DisplayName or player.Name, {
-    Position = UDim2.fromOffset(60, 7),
-    Size = UDim2.new(1, -68, 0, 21),
+    Position = UDim2.fromOffset(3, 54),
+    Size = UDim2.new(1, -6, 0, 17),
     FontFace = FONT.bold,
-    TextSize = 13,
+    TextSize = 10,
     TextColor3 = THEME.text,
+    TextXAlignment = Enum.TextXAlignment.Center,
+    TextTruncate = Enum.TextTruncate.AtEnd,
     ZIndex = 11,
 })
 local profileUsername = label(profileCard, "@" .. player.Name, {
-    Position = UDim2.fromOffset(60, 29),
-    Size = UDim2.new(1, -68, 0, 17),
-    TextSize = 11,
+    Position = UDim2.fromOffset(3, 72),
+    Size = UDim2.new(1, -6, 0, 15),
+    TextSize = 9,
+    TextXAlignment = Enum.TextXAlignment.Center,
+    TextTruncate = Enum.TextTruncate.AtEnd,
     TextColor3 = THEME.muted,
     ZIndex = 11,
 })
@@ -2874,9 +2923,9 @@ task.spawn(function()
     if ok and profileImage and profileImage.Parent then profileImage.Image = imageUrl end
 end)
 local profileHoliday = label(profileCard, "🎅", {
-    Position = UDim2.new(1, -25, 0, -8),
-    Size = UDim2.fromOffset(26, 24),
-    TextSize = 18,
+    Position = UDim2.new(1, -20, 0, -9),
+    Size = UDim2.fromOffset(23, 23),
+    TextSize = 16,
     TextXAlignment = Enum.TextXAlignment.Center,
     ZIndex = 12,
 })
@@ -2958,6 +3007,9 @@ local function unload()
 	if screenGui and screenGui.Parent then
 		screenGui:Destroy()
 	end
+    for _, effect in ipairs({ interfaceBlur, interfaceBloom, interfaceColor }) do
+        if effect and effect.Parent then pcall(function() effect:Destroy() end) end
+    end
 	unloadMods()
 end
 
@@ -3103,6 +3155,16 @@ local function makeWindow(name, width, height)
 	addCorner(body, 14)
 	addGradient(body, THEME.window, THEME.sidebar, 90)
 	addStroke(body, THEME.stroke, 1, 0.2)
+    local warmEdge = addStroke(body, Color3.fromRGB(255, 222, 173), 2, 0.62)
+    task.spawn(function()
+        while alive and warmEdge.Parent do
+            tween(warmEdge, 1.15, { Transparency = 0.34 }, Enum.EasingStyle.Sine)
+            task.wait(1.15)
+            if not alive or not warmEdge.Parent then break end
+            tween(warmEdge, 1.15, { Transparency = 0.68 }, Enum.EasingStyle.Sine)
+            task.wait(1.15)
+        end
+    end)
 	return root, body, make("UIScale", {}, root)
 end
 
@@ -3538,13 +3600,18 @@ pressScale(bubble)
 -- =====================
 -- 3. PAINEL PRINCIPAL
 -- =====================
-local mainFrame, mainBody, mainScale = makeWindow("MainFrame", LAYOUT.width, LAYOUT.height)
+local mainBody, mainScale
+mainFrame, mainBody, mainScale = makeWindow("MainFrame", LAYOUT.width, LAYOUT.height)
 mainFrame.ZIndex = 2
 mainFrame.Visible = false
 
 local SIDE = LAYOUT.sidebar
 local sidebar = frame(mainBody, { Size = UDim2.new(0, SIDE, 1, 0), BackgroundColor3 = THEME.sidebar })
 addCorner(sidebar, 14)
+profileCard.Parent = sidebar
+profileCard.Position = UDim2.fromOffset(6, 7)
+profileCard.Size = UDim2.new(1, -12, 0, 96)
+profileCard.Visible = true
 frame(sidebar, {
 	Position = UDim2.new(1, -14, 0, 0),
 	Size = UDim2.new(0, 14, 1, 0),
@@ -3558,7 +3625,8 @@ frame(mainBody, {
 })
 
 local tabList = make("ScrollingFrame", {
-	Size = UDim2.fromScale(1, 1),
+    Position = UDim2.fromOffset(0, 112),
+	Size = UDim2.new(1, 0, 1, -148),
 	BackgroundTransparency = 1,
 	BorderSizePixel = 0,
 	ScrollBarThickness = 0,
@@ -3656,7 +3724,7 @@ local patchNotice = frame(mainBody, {
 addCorner(patchNotice, 7)
 addStroke(patchNotice, Color3.fromRGB(235, 190, 112), 1, 0.25)
 addGradient(patchNotice, Color3.fromRGB(84, 26, 25), Color3.fromRGB(25, 61, 43), 0)
-label(patchNotice, "📌  v1.18.1 FIX PATCHES  •  PERFIL  •  TEMAS  •  SKINS  •  TELEPORT  •  NATAL", {
+label(patchNotice, "📌  v1.18.2 PATCH  •  BLUR MOTION  •  PERFIL INTERNO  •  SKIN FIX  •  NEVE REAL  •  NATAL", {
     Position = UDim2.fromOffset(10, 0),
     Size = UDim2.new(1, -20, 1, 0),
     TextSize = 11,
@@ -3716,33 +3784,98 @@ for i = 1, 13 do
     christmasLights[#christmasLights + 1] = bulb
 end
 label(christmasTop, "🎀", {
-    Position = UDim2.fromOffset(5, -1), Size = UDim2.fromOffset(32, 24),
-    TextSize = 20, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+    Position = UDim2.fromOffset(7, -3), Size = UDim2.fromOffset(34, 26),
+    TextSize = 22, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 24,
+})
+label(christmasTop, "🎀", {
+    Position = UDim2.new(0.38, -15, 0, -3), Size = UDim2.fromOffset(30, 24),
+    TextSize = 19, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 24,
 })
 label(christmasTop, "🔔", {
-    Position = UDim2.new(0.5, -13, 0, -3), Size = UDim2.fromOffset(26, 25),
-    TextSize = 17, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+    Position = UDim2.new(0.56, -13, 0, -3), Size = UDim2.fromOffset(26, 25),
+    TextSize = 17, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 24,
+})
+label(christmasTop, "🎀", {
+    Position = UDim2.new(0.78, -12, 0, -3), Size = UDim2.fromOffset(28, 24),
+    TextSize = 18, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 24,
 })
 label(christmasTop, "🍬", {
-    Position = UDim2.new(1, -68, 0, -1), Size = UDim2.fromOffset(28, 24),
-    TextSize = 17, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+    Position = UDim2.new(1, -73, 0, -1), Size = UDim2.fromOffset(28, 24),
+    TextSize = 17, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 24,
 })
 label(christmasTop, "🎄", {
-    Position = UDim2.new(1, -38, 0, -1), Size = UDim2.fromOffset(32, 24),
-    TextSize = 18, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+    Position = UDim2.new(1, -40, 0, -1), Size = UDim2.fromOffset(32, 24),
+    TextSize = 18, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 24,
 })
+-- Gorro de Papai Noel desenhado sobre o cordão: copa vermelha, faixa e pompom.
+local santaHat = frame(christmasTop, {
+    Position = UDim2.fromOffset(44, -5), Size = UDim2.fromOffset(25, 18),
+    Rotation = -22, BackgroundColor3 = Color3.fromRGB(205, 38, 45), ZIndex = 26,
+})
+addCorner(santaHat, 6)
+addGradient(santaHat, Color3.fromRGB(255, 76, 77), Color3.fromRGB(150, 15, 27), 90)
+local santaBand = frame(christmasTop, {
+    Position = UDim2.fromOffset(41, 8), Size = UDim2.fromOffset(29, 6),
+    Rotation = -10, BackgroundColor3 = Color3.fromRGB(255, 250, 238), ZIndex = 27,
+})
+addCorner(santaBand, 5)
+local santaPom = frame(christmasTop, {
+    Position = UDim2.fromOffset(64, -7), Size = UDim2.fromOffset(9, 9),
+    BackgroundColor3 = Color3.fromRGB(255, 255, 249), ZIndex = 28,
+})
+addCorner(santaPom, 100)
+addStroke(santaPom, Color3.fromRGB(220, 229, 240), 1, 0.25)
+
+-- Neve branca fofa acumulada nas duas laterais do painel.
+local snowWhite = Color3.fromRGB(248, 252, 255)
+local function makeSnowPuff(parent, xScale, xOffset, yOffset, size, rightSide)
+    local puff = frame(parent, {
+        AnchorPoint = Vector2.new(rightSide and 1 or 0, 0.5),
+        Position = UDim2.new(xScale, xOffset, 0, yOffset),
+        Size = UDim2.fromOffset(size, size),
+        BackgroundColor3 = snowWhite,
+        BackgroundTransparency = 0.12,
+        ZIndex = 6,
+    })
+    addCorner(puff, 100)
+    addStroke(puff, Color3.fromRGB(255, 255, 255), 1, 0.42)
+    return puff
+end
+local leftSnow = frame(mainBody, {
+    Position = UDim2.fromOffset(0, 128), Size = UDim2.new(0, 10, 1, -138),
+    BackgroundColor3 = snowWhite, BackgroundTransparency = 0.68, ZIndex = 5,
+})
+addCorner(leftSnow, 8)
+local rightSnow = frame(mainBody, {
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 128),
+    Size = UDim2.new(0, 10, 1, -138), BackgroundColor3 = snowWhite,
+    BackgroundTransparency = 0.68, ZIndex = 5,
+})
+addCorner(rightSnow, 8)
+for _, y in ipairs({ 154, 238, 326, 418, 514 }) do
+    local sizeL = 16 + (y % 3) * 4
+    local sizeR = 15 + (y % 4) * 4
+    makeSnowPuff(mainBody, 0, 2, y, sizeL, false)
+    makeSnowPuff(mainBody, 1, -2, y + 28, sizeR, true)
+end
+-- Flocos reais em movimento (partículas brancas), confinados às bordas para não cobrir os controles.
 local snowflakes = {}
-for i = 1, 6 do
-    local flake = label(mainBody, "❄", {
-        Position = UDim2.new((i % 2 == 0) and 0.006 or 0.976, 0, 0, 28 + (i % 4) * 15),
-        Size = UDim2.fromOffset(15, 15),
-        TextColor3 = Color3.fromRGB(220, 239, 255),
-        TextTransparency = 0.18,
-        TextSize = 13 + (i % 3) * 2,
-        TextXAlignment = Enum.TextXAlignment.Center,
+for i = 1, 26 do
+    local onLeft = i % 2 == 0
+    local size = math.random(3, 7)
+    local xOffset = math.random(5, 25)
+    local xScale = onLeft and 0 or 1
+    local flake = frame(mainBody, {
+        AnchorPoint = Vector2.new(onLeft and 0 or 1, 0.5),
+        Position = UDim2.new(xScale, onLeft and xOffset or -xOffset, 0, math.random(125, 580)),
+        Size = UDim2.fromOffset(size, size),
+        BackgroundColor3 = snowWhite,
+        BackgroundTransparency = math.random(12, 42) / 100,
         ZIndex = 7,
     })
-    snowflakes[#snowflakes + 1] = flake
+    addCorner(flake, 100)
+    addStroke(flake, Color3.fromRGB(255, 255, 255), 1, 0.55)
+    snowflakes[#snowflakes + 1] = { gui = flake, left = onLeft, x = xOffset }
 end
 
 task.spawn(function()
@@ -3751,24 +3884,43 @@ task.spawn(function()
         tick = tick + 1
         for i, bulb in ipairs(christmasLights) do
             if bulb.Parent then
-                local glow = (tick + i) % 2 == 0 and 0 or 0.48
-                TweenService:Create(bulb, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
-                    BackgroundTransparency = glow,
+                local goal = (tick + i) % 2 == 0 and 0.03 or 0.58
+                TweenService:Create(bulb, TweenInfo.new(0.38, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+                    BackgroundTransparency = goal,
                 }):Play()
             end
         end
-        if mainFrame.Visible then
-            for i, flake in ipairs(snowflakes) do
-                if flake.Parent then
-                    local nextY = flake.Position.Y.Offset + 10 + (i % 3) * 3
-                    if nextY > 100 then nextY = 24 + (i % 4) * 12 end
-                    tween(flake, 0.8 + (i % 3) * 0.18, {
-                        Position = UDim2.new(flake.Position.X.Scale, 0, 0, nextY),
-                    }, Enum.EasingStyle.Sine)
-                end
-            end
+        task.wait(0.38)
+    end
+end)
+for index, particle in ipairs(snowflakes) do
+    task.spawn(function()
+        local flake = particle.gui
+        while alive and flake.Parent do
+            local startY = math.random(128, math.max(150, mainBody.AbsoluteSize.Y - 30))
+            local endY = mainBody.AbsoluteSize.Y + 24
+            local drift = math.random(-7, 7)
+            flake.Position = UDim2.new(particle.left and 0 or 1, (particle.left and particle.x or -particle.x), 0, startY)
+            local duration = math.random(35, 68) / 10
+            local fall = TweenService:Create(flake, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+                Position = UDim2.new(particle.left and 0 or 1, (particle.left and particle.x or -particle.x) + drift, 0, endY),
+            })
+            fall:Play()
+            fall.Completed:Wait()
+            if not alive then break end
         end
-        task.wait(0.75)
+    end)
+end
+
+-- Reflexo animado no cordão para dar sensação de luz correndo pelo painel.
+local garlandShimmer = addGradient(garlandCord, Color3.fromRGB(38, 104, 59), Color3.fromRGB(164, 208, 128), 0)
+task.spawn(function()
+    while alive and garlandShimmer.Parent do
+        tween(garlandShimmer, 2.2, { Rotation = 180 }, Enum.EasingStyle.Sine)
+        task.wait(2.2)
+        if not alive or not garlandShimmer.Parent then break end
+        tween(garlandShimmer, 2.2, { Rotation = 360 }, Enum.EasingStyle.Sine)
+        task.wait(2.2)
     end
 end)
 
@@ -3906,8 +4058,11 @@ track(mainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
 	if alive and mainFrame.Visible then
 		panelOpen = true
         profileCard.Visible = true
-		mainScale.Scale = 0.9
-		tween(mainScale, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
+        setInterfaceLighting(true)
+		mainScale.Scale = 0.88
+		tween(mainScale, 0.32, { Scale = 1 }, Enum.EasingStyle.Back)
+    elseif alive then
+        setInterfaceLighting(false)
 	end
 end))
 
@@ -3919,7 +4074,8 @@ local function setPanel(open)
 
 	if open then
 		mainFrame.Visible = true
-		tween(mainScale, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
+        setInterfaceLighting(true)
+		tween(mainScale, 0.32, { Scale = 1 }, Enum.EasingStyle.Back)
 	else
 		tween(mainScale, 0.14, { Scale = 0.85 }, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
 		task.delay(0.14, function()
@@ -4172,9 +4328,9 @@ local skinViewport = make("ViewportFrame", {
     BackgroundColor3 = THEME.window,
     BackgroundTransparency = 0.1,
     BorderSizePixel = 0,
-    Ambient = Color3.fromRGB(190, 190, 190),
-    LightColor = Color3.fromRGB(255, 255, 255),
-    LightDirection = Vector3.new(-1, -1, -1),
+    Ambient = Color3.fromRGB(225, 225, 235),
+    LightColor = Color3.fromRGB(255, 244, 226),
+    LightDirection = Vector3.new(-0.55, -0.85, -1),
 }, skinCard)
 addCorner(skinViewport, 6)
 local skinWorld = Instance.new("WorldModel")
@@ -4194,11 +4350,23 @@ local skinStatus = label(skinCard, "Escolha alguém para carregar a aparência."
     TextSize = 11, TextWrapped = true, TextColor3 = THEME.muted,
 })
 local skinLoadToken = 0
+local skinPreviewModel = nil
+local skinSpinConnection = nil
 local function findPlayerByName(name)
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= player and plr.Name == name then return plr end
     end
     return nil
+end
+local function clearSkinPreview()
+    if skinSpinConnection then
+        skinSpinConnection:Disconnect()
+        skinSpinConnection = nil
+    end
+    skinPreviewModel = nil
+    for _, child in ipairs(skinWorld:GetChildren()) do
+        pcall(function() child:Destroy() end)
+    end
 end
 local function updateSkinPreview(name)
     selectedSkinPlayer = name
@@ -4206,53 +4374,134 @@ local function updateSkinPreview(name)
     local token = skinLoadToken
     local target = findPlayerByName(name)
     skinNameLabel.Text = target and (target.DisplayName .. "  (@" .. target.Name .. ")") or "Nenhum jogador selecionado"
-    skinStatus.Text = target and "Carregando modelo 3D da skin..." or "Entre em um servidor com outros jogadores."
-    for _, child in ipairs(skinWorld:GetChildren()) do child:Destroy() end
+    skinStatus.Text = target and "Carregando a skin que o jogador está usando..." or "Entre em um servidor com outros jogadores."
+    clearSkinPreview()
     if not target then return end
     task.spawn(function()
-        local model
-        local okDescription, description = pcall(function()
-            return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
-        end)
-        if okDescription and description then
-            local targetHumanoid = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
-            local rigType = targetHumanoid and targetHumanoid.RigType or Enum.HumanoidRigType.R15
-            local okModel, result = pcall(function()
-                return Players:CreateHumanoidModelFromDescriptionAsync(description, rigType)
+        local model, previewError
+        local targetCharacter = target.Character
+        local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
+
+        -- Primeira opção: clona o personagem replicado de verdade, preservando a skin usada no servidor.
+        if targetCharacter then
+            local originalFlags = {}
+            local okClone, cloneResult = pcall(function()
+                originalFlags[#originalFlags + 1] = { object = targetCharacter, value = targetCharacter.Archivable }
+                targetCharacter.Archivable = true
+                for _, descendant in ipairs(targetCharacter:GetDescendants()) do
+                    originalFlags[#originalFlags + 1] = { object = descendant, value = descendant.Archivable }
+                    descendant.Archivable = true
+                end
+                return targetCharacter:Clone()
             end)
-            if okModel then model = result end
+            for i = #originalFlags, 1, -1 do
+                local entry = originalFlags[i]
+                pcall(function()
+                    if entry.object and entry.object.Parent then
+                        entry.object.Archivable = entry.value
+                    end
+                end)
+            end
+            if okClone and cloneResult then
+                model = cloneResult
+            else
+                previewError = tostring(cloneResult)
+            end
         end
-        if not model and target.Character then
-            pcall(function() model = target.Character:Clone() end)
+
+        -- Segunda opção: descrição aplicada no personagem dentro do jogo (inclui skin atual).
+        if not model and targetHumanoid then
+            local gotApplied, appliedDescription = pcall(function()
+                return targetHumanoid:GetAppliedDescription()
+            end)
+            if gotApplied and appliedDescription then
+                local okModel, result = pcall(function()
+                    return Players:CreateHumanoidModelFromDescriptionAsync(appliedDescription, targetHumanoid.RigType)
+                end)
+                if okModel and result then model = result else previewError = tostring(result) end
+            end
         end
+
+        -- Terceira opção: API oficial que monta o avatar completo pelo UserId.
+        if not model then
+            local okUserModel, result = pcall(function()
+                return Players:CreateHumanoidModelFromUserIdAsync(target.UserId)
+            end)
+            if okUserModel and result then model = result else previewError = tostring(result) end
+        end
+
+        -- Última opção: descrição pública do avatar.
+        if not model then
+            local okDescription, description = pcall(function()
+                return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
+            end)
+            if okDescription and description then
+                local rigType = targetHumanoid and targetHumanoid.RigType or Enum.HumanoidRigType.R15
+                local okModel, result = pcall(function()
+                    return Players:CreateHumanoidModelFromDescriptionAsync(description, rigType)
+                end)
+                if okModel and result then model = result else previewError = tostring(result) end
+            else
+                previewError = tostring(description)
+            end
+        end
+
         if token ~= skinLoadToken or not alive then
             if model then model:Destroy() end
             return
         end
         if not model then
-            skinStatus.Text = "Não foi possível montar a prévia desta skin."
+            skinStatus.Text = "Falha ao carregar a skin. " .. string.sub(tostring(previewError or "API indisponível"), 1, 95)
             return
         end
+
+        -- Remove scripts, coloca no WorldModel e espera um frame para os welds dos acessórios assentarem.
         for _, obj in ipairs(model:GetDescendants()) do
             if obj:IsA("Script") or obj:IsA("LocalScript") then
                 obj:Destroy()
             elseif obj:IsA("BasePart") then
-                obj.Anchored = true
                 obj.CanCollide = false
             end
         end
         model.Parent = skinWorld
-        model:PivotTo(CFrame.new(0, 0, 0))
+        pcall(function() model:PivotTo(CFrame.new(0, 0, 0)) end)
+        pcall(function() RunService.Heartbeat:Wait() end)
+        if token ~= skinLoadToken or not alive or not model.Parent then
+            pcall(function() model:Destroy() end)
+            return
+        end
+        for _, obj in ipairs(model:GetDescendants()) do
+            if obj:IsA("BasePart") then
+                obj.Anchored = true
+                obj.CanCollide = false
+            elseif obj:IsA("Humanoid") then
+                pcall(function() obj.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end)
+            end
+        end
+        pcall(function() model:PivotTo(CFrame.new(0, 0, 0)) end)
         local boundsCFrame, boundsSize = model:GetBoundingBox()
-        local focus = boundsCFrame.Position + Vector3.new(0, boundsSize.Y * 0.05, 0)
-        local distance = math.max(boundsSize.Magnitude * 1.45, 6)
-        skinCamera.CFrame = CFrame.lookAt(focus + Vector3.new(0, boundsSize.Y * 0.08, distance), focus)
-        skinStatus.Text = "Prévia 3D carregada. Toque em Copiar skin para aplicar a aparência."
+        local focus = boundsCFrame.Position + Vector3.new(0, boundsSize.Y * 0.02, 0)
+        local halfHeight = math.max(boundsSize.Y * 0.5, 2)
+        local distance = math.max((halfHeight / math.tan(math.rad(skinCamera.FieldOfView * 0.5))) * 1.18, 5.5)
+        skinCamera.CFrame = CFrame.lookAt(focus + Vector3.new(0, boundsSize.Y * 0.03, distance), focus)
+        skinPreviewModel = model
+        local angle = 0
+        skinSpinConnection = RunService.RenderStepped:Connect(function(dt)
+            if not alive or token ~= skinLoadToken or not model.Parent then
+                if skinSpinConnection then skinSpinConnection:Disconnect(); skinSpinConnection = nil end
+                return
+            end
+            angle = (angle + dt * 0.32) % (math.pi * 2)
+            pcall(function()
+                model:PivotTo(CFrame.new(0, 0, 0) * CFrame.Angles(0, angle, 0))
+            end)
+        end)
+        skinStatus.Text = "Prévia 3D carregada • modelo completo • toque em Copiar skin para aplicar."
     end)
 end
 -- Seletor de jogadores com retrato de avatar em cada quadradinho.
 local skinTargetArea = frame(temas, {
-    Size = UDim2.new(1, 0, 0, 116),
+    Size = UDim2.new(1, 0, 0, 132),
     BackgroundTransparency = 1,
     LayoutOrder = #temas:GetChildren(),
 })
@@ -4265,7 +4514,7 @@ label(skinTargetArea, "ESCOLHA UM JOGADOR  ·  TOQUE NO AVATAR", {
 })
 local skinTargetList = make("ScrollingFrame", {
     Position = UDim2.fromOffset(0, 22),
-    Size = UDim2.new(1, 0, 0, 90),
+    Size = UDim2.new(1, 0, 0, 106),
     BackgroundTransparency = 1,
     BorderSizePixel = 0,
     ScrollBarThickness = 3,
@@ -4295,7 +4544,7 @@ local function refreshSkinPlayerCards()
     table.sort(candidates, function(a, b) return a.Name:lower() < b.Name:lower() end)
     if #candidates == 0 then
         local empty = frame(skinTargetList, {
-            Size = UDim2.fromOffset(100, 82),
+            Size = UDim2.fromOffset(112, 96),
             BackgroundColor3 = THEME.card,
         })
         addCorner(empty, 7)
@@ -4311,7 +4560,7 @@ local function refreshSkinPlayerCards()
     end
     for index, target in ipairs(candidates) do
         local card = button(skinTargetList, {
-            Size = UDim2.fromOffset(82, 82),
+            Size = UDim2.fromOffset(92, 98),
             BackgroundColor3 = THEME.card,
             BackgroundTransparency = 0,
             LayoutOrder = index,
@@ -4319,8 +4568,8 @@ local function refreshSkinPlayerCards()
         addCorner(card, 7)
         local stroke = addStroke(card, target.Name == selectedSkinPlayer and THEME.accent or THEME.stroke, 1.4, 0.1)
         local portrait = make("ImageLabel", {
-            Position = UDim2.fromOffset(10, 4),
-            Size = UDim2.fromOffset(62, 58),
+            Position = UDim2.fromOffset(8, 5),
+            Size = UDim2.fromOffset(76, 70),
             BackgroundColor3 = THEME.window,
             BorderSizePixel = 0,
             Image = "",
@@ -4328,8 +4577,8 @@ local function refreshSkinPlayerCards()
         }, card)
         addCorner(portrait, 6)
         local playerLabel = label(card, target.DisplayName, {
-            Position = UDim2.fromOffset(2, 63),
-            Size = UDim2.new(1, -4, 0, 15),
+            Position = UDim2.fromOffset(2, 77),
+            Size = UDim2.new(1, -4, 0, 16),
             TextSize = 10,
             TextColor3 = target.Name == selectedSkinPlayer and THEME.accent or THEME.text,
             TextXAlignment = Enum.TextXAlignment.Center,
@@ -4378,11 +4627,22 @@ addButton(temas, "Copiar skin selecionada", THEME.accent, function()
         return
     end
     task.spawn(function()
-        local okDescription, description = pcall(function()
-            return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
-        end)
-        if not okDescription or not description then
-            notify("Skin", "Não consegui carregar a aparência desse jogador.")
+        local description
+        local targetHumanoid = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+        if targetHumanoid then
+            local gotApplied, applied = pcall(function()
+                return targetHumanoid:GetAppliedDescription()
+            end)
+            if gotApplied then description = applied end
+        end
+        if not description then
+            local okDescription, result = pcall(function()
+                return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
+            end)
+            if okDescription then description = result end
+        end
+        if not description then
+            notify("Skin", "Não consegui ler a aparência atual desse jogador.")
             return
         end
         local character = player.Character
@@ -4392,18 +4652,22 @@ addButton(temas, "Copiar skin selecionada", THEME.accent, function()
             return
         end
         local okApply, applyErr = pcall(function()
-            if humanoid.ApplyDescriptionResetAsync then
-                humanoid:ApplyDescriptionResetAsync(description)
-            elseif humanoid.ApplyDescriptionReset then
-                humanoid:ApplyDescriptionReset(description)
-            else
-                error("API de aplicação de aparência indisponível")
-            end
+            humanoid:ApplyDescriptionResetAsync(description)
         end)
+        if not okApply then
+            local fallbackOk, fallbackErr = pcall(function()
+                humanoid:ApplyDescriptionAsync(description)
+            end)
+            if fallbackOk then
+                okApply = true
+            else
+                applyErr = tostring(applyErr) .. " | fallback: " .. tostring(fallbackErr)
+            end
+        end
         if okApply then
-            notify("Skin", "Skin copiada. Se a experiência atualizar seu avatar, selecione novamente.")
+            notify("Skin", "Aparência aplicada localmente. O servidor pode restaurar seu avatar.")
         else
-            notify("Skin", "A experiência bloqueou a cópia da skin: " .. tostring(applyErr))
+            notify("Skin", "Não foi possível aplicar a aparência: " .. tostring(applyErr))
         end
     end)
 end)
