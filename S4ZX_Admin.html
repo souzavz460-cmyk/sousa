@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <meta name="theme-color" content="#100b0e" />
+  <title>S4ZX • Key Administration</title>
+  <style>
+    :root{color-scheme:dark;--bg:#0b080a;--panel:#151014;--panel2:#1b1318;--line:#33232b;--red:#e04458;--red2:#a51f36;--text:#f8f2f4;--muted:#a9979e;--gold:#e4bd83;--green:#55c78a;--yellow:#e7b75c;--danger:#f06b75;--shadow:0 18px 55px #0008}
+    *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 82% -10%,#66202c55,transparent 38%),radial-gradient(ellipse at -10% 50%,#4d182455,transparent 30%),var(--bg);color:var(--text);font:14px/1.45 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;min-height:100vh}
+    button,input,select{font:inherit}button{cursor:pointer}.shell{max-width:1220px;margin:auto;padding:30px 22px 55px}.topbar{display:flex;align-items:center;justify-content:space-between;gap:18px;margin-bottom:28px}.brand{display:flex;align-items:center;gap:13px}.mark{width:48px;height:48px;border-radius:15px;display:grid;place-items:center;background:linear-gradient(145deg,#ed5266,#85172d 75%);box-shadow:0 8px 28px #d52d4a44;border:1px solid #ff899866;font-weight:950;font-size:27px;letter-spacing:-3px}.brand h1{font-size:18px;margin:0;letter-spacing:.13em}.brand p{margin:3px 0 0;color:var(--muted);font-size:11px;letter-spacing:.16em;text-transform:uppercase}.top-actions{display:flex;gap:9px;flex-wrap:wrap}.btn{border:1px solid var(--line);background:#21171d;color:var(--text);border-radius:11px;padding:10px 14px;font-weight:700;transition:.18s;display:inline-flex;align-items:center;justify-content:center;gap:8px}.btn:hover{transform:translateY(-1px);border-color:#76505d;background:#2b1b23}.btn.primary{background:linear-gradient(135deg,#e4495e,#a71d38);border-color:#f16a7c;color:white;box-shadow:0 7px 22px #d72f4a2b}.btn.gold{color:#ffe3b7;border-color:#795d3d;background:#30251b}.btn.small{padding:7px 10px;font-size:12px;border-radius:9px}.btn.danger{color:#ffabb2;border-color:#69313a;background:#32191f}.btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+    .hero{border:1px solid #56303a;background:linear-gradient(115deg,#35131e 0%,#21131a 56%,#191117 100%);border-radius:20px;padding:25px 26px;margin-bottom:19px;position:relative;overflow:hidden;box-shadow:var(--shadow)}.hero:after{content:'✦  ❄  ✦';position:absolute;right:25px;top:15px;color:#f2d5c04a;font-size:37px;letter-spacing:9px;transform:rotate(-8deg)}.eyebrow{color:var(--gold);font-size:10px;letter-spacing:.22em;text-transform:uppercase;font-weight:800}.hero h2{margin:8px 0 5px;font-size:27px;letter-spacing:-.035em}.hero p{color:#d0bfc5;margin:0;max-width:650px}.notice{margin-top:16px;padding:10px 12px;border:1px solid #8d603c66;background:#2b2019aa;border-radius:10px;color:#e8d3b4;font-size:12px;max-width:800px}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:18px 0}.stat{border:1px solid var(--line);background:linear-gradient(150deg,#1c1419,#120e11);border-radius:15px;padding:17px 18px;min-height:102px}.stat .label{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.11em}.stat strong{display:block;font-size:29px;margin-top:5px;letter-spacing:-.04em}.stat.active strong{color:var(--green)}.stat.paused strong{color:var(--yellow)}.stat.banned strong{color:var(--danger)}
+    .workspace{display:grid;grid-template-columns:330px minmax(0,1fr);gap:17px;align-items:start}.panel{border:1px solid var(--line);background:linear-gradient(160deg,#191217,#100c0f);border-radius:17px;box-shadow:var(--shadow)}.panel-head{padding:17px 18px 13px;border-bottom:1px solid var(--line)}.panel-head h3{margin:0;font-size:14px;letter-spacing:.04em}.panel-head p{margin:5px 0 0;font-size:12px;color:var(--muted)}.panel-body{padding:17px 18px}.field{display:flex;flex-direction:column;gap:7px;margin-bottom:14px}.field label{color:#d9cbd0;font-size:11px;font-weight:750;letter-spacing:.08em;text-transform:uppercase}.field input,.field select,.search{width:100%;background:#0e0a0d;border:1px solid #3c2932;border-radius:10px;color:var(--text);padding:11px 12px;outline:none}.field input:focus,.field select:focus,.search:focus{border-color:var(--red);box-shadow:0 0 0 3px #e044581c}.field select{appearance:auto}.create-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}.full{width:100%}.hint{color:var(--muted);font-size:11px;margin:10px 0 0}.rule{height:1px;background:var(--line);margin:16px 0}.tools{display:flex;gap:8px;flex-wrap:wrap}.tools .btn{flex:1}.table-panel{min-width:0}.table-toolbar{padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line)}.search-wrap{flex:1;max-width:360px}.filters{display:flex;gap:6px;flex-wrap:wrap}.filter{border:1px solid var(--line);background:#171116;color:var(--muted);padding:7px 10px;border-radius:9px;font-size:11px;font-weight:750}.filter.selected{background:#45202b;border-color:#9a4052;color:#fff}.table-wrap{overflow:auto}table{border-collapse:collapse;width:100%;min-width:690px}th{text-align:left;padding:12px 15px;color:#9d8991;font-size:10px;letter-spacing:.12em;text-transform:uppercase;background:#120d11}td{padding:13px 15px;border-top:1px solid #2a1d24;vertical-align:middle}tbody tr:hover{background:#ffffff05}.key{font:700 12px ui-monospace,SFMono-Regular,Consolas,monospace;letter-spacing:.035em;color:#fff}.sub{font-size:11px;color:var(--muted);margin-top:4px}.pill{display:inline-flex;align-items:center;gap:6px;padding:5px 8px;border-radius:99px;font-size:10px;font-weight:800;letter-spacing:.05em;text-transform:uppercase}.pill:before{content:'';width:6px;height:6px;border-radius:50%;background:currentColor}.pill.active{background:#173328;color:var(--green)}.pill.paused{background:#392c19;color:var(--yellow)}.pill.banned{background:#3a1d23;color:var(--danger)}.row-actions{display:flex;gap:6px;flex-wrap:wrap}.empty{padding:45px 20px;text-align:center;color:var(--muted)}.empty strong{display:block;color:#e5d9de;margin-bottom:5px}.footer{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:13px 16px;border-top:1px solid var(--line);font-size:11px;color:var(--muted)}.toast{position:fixed;bottom:22px;left:50%;transform:translate(-50%,20px);opacity:0;pointer-events:none;background:#261820;border:1px solid #80505e;color:#fff;padding:11px 15px;border-radius:12px;box-shadow:var(--shadow);transition:.22s;z-index:10}.toast.show{opacity:1;transform:translate(-50%,0)}.file-input{display:none}.danger-text{color:#ff9da8}.gold-text{color:var(--gold)}
+    @media(max-width:850px){.workspace{grid-template-columns:1fr}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.hero h2{font-size:23px}.table-toolbar{align-items:stretch;flex-direction:column}.search-wrap{max-width:none}}
+    @media(max-width:520px){.shell{padding:18px 12px 35px}.topbar{align-items:flex-start;flex-direction:column}.top-actions{width:100%}.top-actions .btn{flex:1}.hero{padding:20px 17px}.hero:after{font-size:26px;right:8px}.hero h2{font-size:21px}.stats{gap:9px}.stat{padding:13px;min-height:90px}.stat strong{font-size:25px}.panel-body{padding:14px}.filters{width:100%}.filter{flex:1}}
+  </style>
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand"><div class="mark">S</div><div><h1>SOUSA MODS <span style="color:var(--red)">/ S4ZX</span></h1><p>Key administration • Christmas edition</p></div></div>
+      <div class="top-actions">
+        <button class="btn" id="importBtn">↥ Importar JSON</button>
+        <button class="btn gold" id="exportBtn">↧ Exportar keys.json</button>
+        <input class="file-input" id="fileInput" type="file" accept=".json,application/json" />
+      </div>
+    </header>
+
+    <section class="hero">
+      <div class="eyebrow">✦ License control center ✦</div>
+      <h2>Gerencie suas keys.</h2>
+      <p>Gere códigos, defina validade e controle o status das licenças do Sousa Mods em um só lugar.</p>
+      <div class="notice">⚠ <b>Painel local:</b> as alterações ficam neste navegador até você exportar o <code>keys.json</code> e substituir o arquivo no GitHub. Este HTML não publica alterações sozinho.</div>
+    </section>
+
+    <section class="stats" aria-label="Resumo das keys">
+      <div class="stat"><div class="label">Total de keys</div><strong id="totalCount">0</strong></div>
+      <div class="stat active"><div class="label">Ativas</div><strong id="activeCount">0</strong></div>
+      <div class="stat paused"><div class="label">Pausadas</div><strong id="pausedCount">0</strong></div>
+      <div class="stat banned"><div class="label">Banidas</div><strong id="bannedCount">0</strong></div>
+    </section>
+
+    <section class="workspace">
+      <aside class="panel">
+        <div class="panel-head"><h3>＋ GERAR NOVAS KEYS</h3><p>Formato automático: XXXX-XXXX-XXX</p></div>
+        <div class="panel-body">
+          <div class="field"><label for="quantity">Quantidade</label><input id="quantity" type="number" min="1" max="100" value="1" /></div>
+          <div class="field"><label for="validity">Validade</label><select id="validity"><option value="1">1 dia</option><option value="7" selected>7 dias</option><option value="15">15 dias</option><option value="30">30 dias</option><option value="90">90 dias</option><option value="365">1 ano</option><option value="lifetime">Vitalícia</option></select></div>
+          <button class="btn primary full" id="generateBtn">✦ GERAR KEYS</button>
+          <p class="hint">As keys novas são adicionadas com status ativo. A validade começa no momento da geração.</p>
+          <div class="rule"></div>
+          <div class="field"><label for="manualKey">Adicionar key personalizada</label><input id="manualKey" maxlength="13" placeholder="XXXX-XXXX-XXX" autocomplete="off" /></div>
+          <button class="btn full" id="addManualBtn">＋ Adicionar key</button>
+          <div class="rule"></div>
+          <div class="tools"><button class="btn small" id="copyAllBtn">Copiar visíveis</button><button class="btn small danger" id="clearLocalBtn">Limpar painel</button></div>
+          <p class="hint danger-text">“Limpar painel” apaga os dados locais deste navegador. Exporte antes para não perder alterações.</p>
+        </div>
+      </aside>
+
+      <section class="panel table-panel">
+        <div class="panel-head"><h3>GERENCIAMENTO DE LICENÇAS</h3><p>Pesquise e altere o status de cada key.</p></div>
+        <div class="table-toolbar">
+          <div class="search-wrap"><input class="search" id="searchInput" placeholder="⌕  Pesquisar key..." autocomplete="off" /></div>
+          <div class="filters" id="filters">
+            <button class="filter selected" data-filter="all">Todas</button>
+            <button class="filter" data-filter="active">Ativas</button>
+            <button class="filter" data-filter="paused">Pausadas</button>
+            <button class="filter" data-filter="banned">Banidas</button>
+            <button class="filter" data-filter="expired">Expiradas</button>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Key</th><th>Status</th><th>Validade</th><th>Ações</th></tr></thead>
+            <tbody id="keysBody"></tbody>
+          </table>
+          <div class="empty" id="emptyState" hidden><strong>Nenhuma key encontrada</strong>Gere uma nova key ou mude os filtros.</div>
+        </div>
+        <div class="footer"><span id="shownCount">Mostrando 0 keys</span><span>Dados locais neste navegador</span></div>
+      </section>
+    </section>
+  </main>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script>
+  (() => {
+    'use strict';
+    const STORAGE_KEY = 's4zx_keys_admin_v1';
+    const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    const $ = (id) => document.getElementById(id);
+    let keys = {};
+    let currentFilter = 'all';
+    let toastTimer;
+
+    function notify(message) {
+      const el = $('toast');
+      el.textContent = message;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+    }
+    function isExpired(entry) {
+      return Number.isFinite(entry.expiresAt) && entry.expiresAt !== null && Math.floor(Date.now()/1000) >= entry.expiresAt;
+    }
+    function formatDate(timestamp) {
+      if (timestamp === null || timestamp === undefined) return 'Vitalícia';
+      const date = new Date(timestamp * 1000);
+      if (Number.isNaN(date.getTime())) return 'Data inválida';
+      return date.toLocaleString('pt-BR', {dateStyle:'short', timeStyle:'short'});
+    }
+    function normalizeData(data) {
+      if (!data || typeof data !== 'object' || !data.keys || typeof data.keys !== 'object' || Array.isArray(data.keys)) {
+        throw new Error('JSON inválido: esperado um objeto com "keys".');
+      }
+      const clean = {};
+      for (const [rawKey, rawValue] of Object.entries(data.keys)) {
+        const key = String(rawKey).trim().toUpperCase();
+        if (!key || !rawValue || typeof rawValue !== 'object') continue;
+        const status = ['active','paused','banned'].includes(rawValue.status) ? rawValue.status : 'paused';
+        const expiresAt = rawValue.expiresAt === null || rawValue.expiresAt === undefined || rawValue.expiresAt === ''
+          ? null : Number(rawValue.expiresAt);
+        clean[key] = {
+          status,
+          expiresAt: Number.isFinite(expiresAt) ? expiresAt : null,
+          createdAt: Number.isFinite(Number(rawValue.createdAt)) ? Number(rawValue.createdAt) : null
+        };
+      }
+      return clean;
+    }
+    function saveLocal() {
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify({keys})); }
+      catch (error) { notify('Não foi possível salvar neste navegador.'); }
+    }
+    function loadLocal() {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) keys = normalizeData(JSON.parse(saved));
+      } catch (error) { keys = {}; notify('Dados locais inválidos; painel iniciado vazio.'); }
+    }
+    function randomPart(length) {
+      const bytes = new Uint8Array(length);
+      if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(bytes);
+      else for (let i=0;i<length;i++) bytes[i] = Math.floor(Math.random()*256);
+      return Array.from(bytes, b => ALPHABET[b % ALPHABET.length]).join('');
+    }
+    function makeKey() { return `${randomPart(4)}-${randomPart(4)}-${randomPart(3)}`; }
+    function selectedExpiry() {
+      const value = $('validity').value;
+      return value === 'lifetime' ? null : Math.floor(Date.now()/1000) + Number(value)*86400;
+    }
+    function statusFor(entry) { return isExpired(entry) ? 'expired' : entry.status; }
+    function renderStats() {
+      const values = Object.values(keys);
+      $('totalCount').textContent = values.length;
+      $('activeCount').textContent = values.filter(v => v.status === 'active' && !isExpired(v)).length;
+      $('pausedCount').textContent = values.filter(v => v.status === 'paused').length;
+      $('bannedCount').textContent = values.filter(v => v.status === 'banned').length;
+    }
+    function actionButton(label, action, key, cls='') {
+      const button = document.createElement('button');
+      button.className = `btn small ${cls}`.trim();
+      button.textContent = label;
+      button.dataset.action = action;
+      button.dataset.key = key;
+      return button;
+    }
+    function render() {
+      renderStats();
+      const body = $('keysBody');
+      body.replaceChildren();
+      const query = $('searchInput').value.trim().toUpperCase();
+      const entries = Object.entries(keys).filter(([key, entry]) => {
+        const status = statusFor(entry);
+        const matchesSearch = key.includes(query);
+        const matchesFilter = currentFilter === 'all' || status === currentFilter;
+        return matchesSearch && matchesFilter;
+      }).sort((a,b) => a[0].localeCompare(b[0]));
+
+      for (const [key, entry] of entries) {
+        const tr = document.createElement('tr');
+        const tdKey = document.createElement('td');
+        const keyText = document.createElement('div'); keyText.className='key'; keyText.textContent=key;
+        const created = document.createElement('div'); created.className='sub'; created.textContent=entry.createdAt ? `Criada: ${formatDate(entry.createdAt)}` : 'Data de criação não informada';
+        tdKey.append(keyText, created);
+
+        const tdStatus = document.createElement('td');
+        const status = statusFor(entry);
+        const pill = document.createElement('span'); pill.className=`pill ${status === 'expired' ? 'banned' : status}`;
+        pill.textContent = status === 'active' ? 'Ativa' : status === 'paused' ? 'Pausada' : status === 'banned' ? 'Banida' : 'Expirada';
+        tdStatus.append(pill);
+
+        const tdExpiry = document.createElement('td');
+        tdExpiry.textContent = formatDate(entry.expiresAt);
+        if (isExpired(entry)) { const note=document.createElement('div'); note.className='sub danger-text'; note.textContent='Prazo encerrado'; tdExpiry.append(note); }
+
+        const tdActions = document.createElement('td'); const actions = document.createElement('div'); actions.className='row-actions';
+        actions.append(actionButton('Copiar','copy',key));
+        if (entry.status === 'active') actions.append(actionButton('Pausar','pause',key,'gold'));
+        else if (entry.status === 'paused') actions.append(actionButton('Ativar','activate',key,'primary'));
+        if (entry.status !== 'banned') actions.append(actionButton('Banir','ban',key,'danger'));
+        else actions.append(actionButton('Reativar','activate',key,'primary'));
+        actions.append(actionButton('Excluir','delete',key,'danger'));
+        tdActions.append(actions);
+        tr.append(tdKey, tdStatus, tdExpiry, tdActions);
+        body.append(tr);
+      }
+      $('emptyState').hidden = entries.length !== 0;
+      $('shownCount').textContent = `Mostrando ${entries.length} de ${Object.keys(keys).length} keys`;
+      $('copyAllBtn').disabled = entries.length === 0;
+    }
+    function downloadJSON() {
+      const payload = { keys };
+      const blob = new Blob([JSON.stringify(payload, null, 2)], {type:'application/json'});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a'); a.href=url; a.download='keys.json';
+      document.body.append(a); a.click(); a.remove(); URL.revokeObjectURL(url);
+      notify('keys.json exportado. Envie-o ao GitHub para publicar.');
+    }
+    async function copyText(text) {
+      try { await navigator.clipboard.writeText(text); }
+      catch (e) {
+        const temp=document.createElement('textarea'); temp.value=text; document.body.append(temp); temp.select();
+        const ok=document.execCommand('copy'); temp.remove(); if (!ok) throw e;
+      }
+    }
+
+    $('generateBtn').addEventListener('click', () => {
+      const quantity = Math.max(1, Math.min(100, Math.floor(Number($('quantity').value) || 1)));
+      const expiry = selectedExpiry();
+      let created = 0;
+      for (let i=0;i<quantity;i++) {
+        let key; do { key = makeKey(); } while (Object.prototype.hasOwnProperty.call(keys,key));
+        keys[key] = {status:'active', expiresAt:expiry, createdAt:Math.floor(Date.now()/1000)};
+        created++;
+      }
+      saveLocal(); render(); notify(`${created} key(s) gerada(s).`);
+    });
+    $('addManualBtn').addEventListener('click', () => {
+      const key = $('manualKey').value.trim().toUpperCase();
+      if (!/^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{3}$/.test(key)) return notify('Use o formato XXXX-XXXX-XXX.');
+      if (keys[key]) return notify('Essa key já existe.');
+      keys[key] = {status:'active', expiresAt:selectedExpiry(), createdAt:Math.floor(Date.now()/1000)};
+      $('manualKey').value=''; saveLocal(); render(); notify('Key adicionada.');
+    });
+    $('keysBody').addEventListener('click', async (event) => {
+      const button = event.target.closest('button[data-action]'); if (!button) return;
+      const key = button.dataset.key, action = button.dataset.action, entry = keys[key]; if (!entry) return;
+      if (action === 'copy') { try { await copyText(key); notify('Key copiada.'); } catch(e) { notify('Não foi possível copiar automaticamente.'); } return; }
+      if (action === 'pause') { entry.status='paused'; notify('Key pausada.'); }
+      if (action === 'activate') { entry.status='active'; notify('Key ativada.'); }
+      if (action === 'ban') { if (!confirm(`Banir a key ${key}?`)) return; entry.status='banned'; notify('Key banida.'); }
+      if (action === 'delete') { if (!confirm(`Excluir definitivamente ${key} deste painel?`)) return; delete keys[key]; notify('Key excluída do painel.'); }
+      saveLocal(); render();
+    });
+    $('searchInput').addEventListener('input', render);
+    $('filters').addEventListener('click', (event) => {
+      const button = event.target.closest('[data-filter]'); if (!button) return;
+      currentFilter = button.dataset.filter;
+      document.querySelectorAll('.filter').forEach(el => el.classList.toggle('selected', el === button));
+      render();
+    });
+    $('exportBtn').addEventListener('click', downloadJSON);
+    $('importBtn').addEventListener('click', () => $('fileInput').click());
+    $('fileInput').addEventListener('change', async (event) => {
+      const file = event.target.files && event.target.files[0]; if (!file) return;
+      try {
+        const imported = normalizeData(JSON.parse(await file.text()));
+        const count = Object.keys(imported).length;
+        if (!confirm(`Importar ${count} key(s)? Isso substituirá a lista atual deste painel.`)) return;
+        keys = imported; saveLocal(); render(); notify(`${count} key(s) importada(s).`);
+      } catch(error) { notify(error.message || 'Não foi possível importar o JSON.'); }
+      finally { event.target.value=''; }
+    });
+    $('copyAllBtn').addEventListener('click', async () => {
+      const query = $('searchInput').value.trim().toUpperCase();
+      const rows = Object.entries(keys).filter(([key, entry]) => key.includes(query) && (currentFilter==='all' || statusFor(entry)===currentFilter));
+      try { await copyText(rows.map(([key])=>key).join('\n')); notify(`${rows.length} key(s) copiadas.`); }
+      catch(e) { notify('Não foi possível copiar.'); }
+    });
+    $('clearLocalBtn').addEventListener('click', () => {
+      if (!confirm('Apagar todas as keys deste painel e do armazenamento local deste navegador? Exporte antes, se precisar.')) return;
+      keys={}; localStorage.removeItem(STORAGE_KEY); render(); notify('Painel local limpo.');
+    });
+    loadLocal(); render();
+  })();
+  </script>
+</body>
+</html>
