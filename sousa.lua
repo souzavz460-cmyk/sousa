@@ -2900,8 +2900,9 @@ local function trim(s)
 end
 
 -- ============================================================
--- Sistema de licença Sousa Mods (keys.json no GitHub)
--- Formato esperado: { keys = { ["AAAA-BBBB-CCC"] = { status="active", expiresAt=unixOuNull } } }
+-- LICENÇAS SOUSA MODS - validação pelo keys.json do GitHub
+-- Nenhuma key é embutida no código. O JSON é a única lista válida.
+-- Formato: { "keys": { ["AAAA-BBBB-CCC"] = { "status":"active", "expiresAt":null|unix } } }
 -- ============================================================
 local KEY_DB_URL = "https://raw.githubusercontent.com/souzavz460-cmyk/sousa/refs/heads/main/keys.json"
 local LicenseState = {
@@ -2913,64 +2914,70 @@ local LicenseState = {
 }
 
 local function validarKey(input)
-	local k = string.upper(trim(input))
-	if #k == 0 then
-		return false, "Digite uma key antes de validar.", "denied"
+	local k = string.upper(trim(input)):gsub("%s+", "")
+	if not k:match("^[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]%-[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]%-[A-Z0-9][A-Z0-9][A-Z0-9]$") then
+		return false, "Formato inválido. Use XXXX-XXXX-XXX.", "denied"
 	end
 
-	local fetched, result = pcall(function()
+	-- Busca o arquivo publicado no branch main, evitando cache do RAW.
+	local fetched, decodedOrError = pcall(function()
 		local raw = game:HttpGet(KEY_DB_URL .. "?t=" .. tostring(os.time()))
-		assert(type(raw) == "string" and #raw > 1, "Resposta vazia")
-		local decoded = HttpService:JSONDecode(raw)
-		assert(type(decoded) == "table" and type(decoded.keys) == "table", "Formato de keys.json inválido")
-
-		local record = decoded.keys[k]
-		if type(record) ~= "table" then
-			return { allowed = false, message = "Key não encontrada.", reason = "denied" }
-		end
-
-		local status = string.lower(tostring(record.status or ""))
-		if status ~= "active" then
-			local message = status == "paused" and "Esta key está pausada."
-				or status == "banned" and "Esta key foi banida."
-				or "Status da key inválido."
-			return { allowed = false, message = message, reason = "denied" }
-		end
-
-		local expiry = record.expiresAt
-		if expiry ~= nil then
-			expiry = tonumber(expiry)
-			if not expiry or expiry ~= expiry or expiry < 1 then
-				return { allowed = false, message = "Validade da key está configurada incorretamente.", reason = "denied" }
-			end
-			expiry = math.floor(expiry)
-			if os.time() >= expiry then
-				return { allowed = false, message = "Sua key expirou.", reason = "denied" }
-			end
-		end
-
-		return { allowed = true, key = k, status = status, expiresAt = expiry }
+		assert(type(raw) == "string" and #raw > 1, "O GitHub retornou um arquivo vazio.")
+		return HttpService:JSONDecode(raw)
 	end)
 
 	if not fetched then
-		-- Falha de conexão não apaga uma licença já validada durante a checagem periódica.
-		return false, "Não foi possível consultar keys.json. Confira sua conexão.", "network"
+		return false, "Não foi possível ler keys.json: " .. tostring(decodedOrError), "network"
 	end
 
-	if not result or not result.allowed then
+	local decoded = decodedOrError
+	if type(decoded) ~= "table" or type(decoded.keys) ~= "table" then
+		return false, "Formato do keys.json inválido. Esperado um objeto com 'keys'.", "configuration"
+	end
+
+	local record = decoded.keys[k]
+	if type(record) ~= "table" then
 		LicenseState.valid = false
 		LicenseState.key = nil
-		LicenseState.status = "denied"
+		LicenseState.status = "not_found"
 		LicenseState.expiresAt = nil
-		return false, (result and result.message) or "Key inválida.", "denied"
+		return false, "Key não encontrada no keys.json publicado.", "denied"
+	end
+
+	local status = string.lower(tostring(record.status or ""))
+	if status ~= "active" then
+		LicenseState.valid = false
+		LicenseState.key = nil
+		LicenseState.status = status
+		LicenseState.expiresAt = nil
+		local message = status == "paused" and "Esta key está pausada."
+			or status == "banned" and "Esta key foi banida."
+			or "Status da key inválido."
+		return false, message, "denied"
+	end
+
+	local expiry = record.expiresAt
+	if expiry ~= nil then
+		expiry = tonumber(expiry)
+		if not expiry or expiry ~= expiry or expiry < 1 then
+			return false, "Validade incorreta no keys.json. Use null ou timestamp Unix.", "configuration"
+		end
+		expiry = math.floor(expiry)
+		if os.time() >= expiry then
+			LicenseState.valid = false
+			LicenseState.key = nil
+			LicenseState.status = "expired"
+			LicenseState.expiresAt = expiry
+			return false, "Sua key expirou.", "denied"
+		end
 	end
 
 	LicenseState.valid = true
-	LicenseState.key = result.key
-	LicenseState.status = result.status
-	LicenseState.expiresAt = result.expiresAt
+	LicenseState.key = k
+	LicenseState.status = "active"
+	LicenseState.expiresAt = expiry
 	LicenseState.checkedAt = os.time()
-	return true, "Key autorizada."
+	return true, "Key autorizada.", "success"
 end
 
 -- =====================
@@ -5170,13 +5177,14 @@ addButton(config, "Descarregar UI", THEME.danger, unload)
 -- =====================
 local info = createTab("Info", "info", "Informações da licença Sousa Mods.")
 local infoCard = frame(info, {
-	Size = UDim2.new(1, 0, 0, 152),
+	Size = UDim2.new(1, 0, 0, 158),
 	BackgroundColor3 = THEME.card,
 	LayoutOrder = 1,
 })
 addCorner(infoCard, 9)
 addStroke(infoCard, THEME.stroke, 1, 0.3)
 addGradient(infoCard, THEME.card, THEME.bg, 90)
+
 label(infoCard, "LICENÇA SOUSA MODS", {
 	Position = UDim2.fromOffset(13, 10),
 	Size = UDim2.new(1, -26, 0, 20),
@@ -5203,28 +5211,28 @@ local infoExpiryValue = label(infoCard, "VALIDADE: --", {
 	TextColor3 = THEME.muted,
 })
 local infoRemainingValue = label(infoCard, "TEMPO RESTANTE: --:--:--", {
-	Position = UDim2.fromOffset(13, 115),
-	Size = UDim2.new(1, -26, 0, 22),
+	Position = UDim2.fromOffset(13, 116),
+	Size = UDim2.new(1, -26, 0, 24),
 	TextSize = 14,
 	FontFace = FONT.bold,
 	TextColor3 = Color3.fromRGB(255, 211, 125),
 })
 
-local infoVersionCard = frame(info, {
-	Size = UDim2.new(1, 0, 0, 64),
+local infoHelpCard = frame(info, {
+	Size = UDim2.new(1, 0, 0, 66),
 	BackgroundColor3 = THEME.card,
 	LayoutOrder = 2,
 })
-addCorner(infoVersionCard, 9)
-addStroke(infoVersionCard, THEME.stroke, 1, 0.45)
-label(infoVersionCard, "SOUSA MODS  ·  v" .. VERSION, {
+addCorner(infoHelpCard, 9)
+addStroke(infoHelpCard, THEME.stroke, 1, 0.45)
+label(infoHelpCard, "A licença é consultada no keys.json do GitHub.", {
 	Position = UDim2.fromOffset(13, 8),
 	Size = UDim2.new(1, -26, 0, 20),
 	FontFace = FONT.bold,
 	TextColor3 = THEME.text,
 })
-label(infoVersionCard, "Licença consultada pelo keys.json do GitHub", {
-	Position = UDim2.fromOffset(13, 32),
+label(infoHelpCard, "O contador atualiza a cada segundo.", {
+	Position = UDim2.fromOffset(13, 33),
 	Size = UDim2.new(1, -26, 0, 18),
 	TextSize = 11,
 	TextColor3 = THEME.muted,
@@ -5245,6 +5253,7 @@ local function refreshLicenseInfo()
 		infoStatusValue.TextColor3 = THEME.muted
 		infoExpiryValue.Text = "VALIDADE: --"
 		infoRemainingValue.Text = "TEMPO RESTANTE: --:--:--"
+		infoRemainingValue.TextColor3 = THEME.muted
 		return false
 	end
 
@@ -5274,7 +5283,7 @@ local function refreshLicenseInfo()
 	return false
 end
 
--- Atualiza o contador a cada segundo e revalida o status remoto a cada minuto.
+-- Atualiza o contador a cada segundo e verifica alterações remotas a cada minuto.
 task.spawn(function()
 	local nextRemoteCheck = os.clock() + 60
 	while alive do
@@ -5288,8 +5297,7 @@ task.spawn(function()
 		end
 
 		if LicenseState.valid and os.clock() >= nextRemoteCheck then
-			local currentKey = LicenseState.key
-			local valid, message, reason = validarKey(currentKey)
+			local valid, message, reason = validarKey(LicenseState.key)
 			if not valid and reason ~= "network" then
 				refreshLicenseInfo()
 				notify("Licença revogada", message or "A key não está mais ativa.")
@@ -5304,7 +5312,7 @@ task.spawn(function()
 end)
 
 -- =====================
--- [FIX] VALIDAÇÃO + ABRIR PAINEL
+-- VALIDAÇÃO + ABRIR PAINEL
 -- (bloco que estava faltando no V2 — por isso ficava em "Aguardando...")
 -- =====================
 local function abrirPainel()
@@ -5323,6 +5331,7 @@ track(validateBtn.Activated:Connect(function()
 	if ok then
 		statusLabel.Text = msg or "OK"
 		statusLabel.TextColor3 = THEME.success
+		refreshLicenseInfo()
 		task.delay(0.15, function()
 			if alive then
 				abrirPainel()
