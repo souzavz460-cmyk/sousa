@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.18.3  (Luau, mobile UI) - Trigger/ESP/RGB/Skin Patch
+    SOUSA MODS v1.18.4  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
     Versão sem Aimbot. ESP, HUD e avisos trazidos da versão completa.
 ]]
 
@@ -22,7 +22,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.18.3"
+local VERSION = "1.18.4"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -59,29 +59,42 @@ Cap.setFpsCap = isFn(setfpscap)
 Cap.getFpsCap = isFn(getfpscap)
 local wrapC = (Cap.newcclosure and newcclosure) or function(f) return f end
 
-local FPSControl = { original = nil, changed = false }
+local FPSControl = { original = nil, changed = false, mode = "off" }
 if Cap.getFpsCap then
     local ok, value = pcall(getfpscap)
     if ok and type(value) == "number" and value > 0 then
         FPSControl.original = value
     end
 end
-function FPSControl.set120(enabled)
+
+-- setfpscap define um teto alto; a taxa real continua limitada pelo aparelho.
+function FPSControl.setMode(mode)
     if not Cap.setFpsCap then
         return false, "Este executor não oferece setfpscap."
     end
-    local target = enabled and 120 or (FPSControl.original or 60)
+    local target
+    if mode == "max" then
+        target = 1000
+    elseif mode == "120" then
+        target = 120
+    else
+        target = FPSControl.original or 60
+        mode = "off"
+    end
     local ok, err = pcall(setfpscap, target)
     if not ok then
         return false, tostring(err)
     end
-    FPSControl.changed = enabled and true or false
+    FPSControl.mode = mode
+    FPSControl.changed = mode ~= "off"
     return true, target
 end
+
 function FPSControl.restore()
     if FPSControl.changed and Cap.setFpsCap then
         pcall(setfpscap, FPSControl.original or 60)
         FPSControl.changed = false
+        FPSControl.mode = "off"
     end
 end
 
@@ -148,8 +161,9 @@ local DEFAULTS = {
     infiniteAmmoEnabled = false, infiniteAmmoValue = 999,
     noReloadEnabled = false, noReloadValue = 999,
     uiAccentColor = Color3.fromRGB(240, 52, 10),
-    themeRgbEnabled = false, espRgbEnabled = false, rgbSpeed = 0.22,
     hitboxEnabled = false, hitboxScale = 1.5,
+    proxEnabled = false, proxScale = 3, proxFov = 220, proxMaxDist = 1500,
+    proxDistance = 500, proxPart = "Head", proxVisual = false,
     huntEnabled = false, huntDelay = 4, huntDistance = 6,
     espTeams = true, espMaxDist = 0,
     speedEnabled = false, speedValue = 60, speedMode = "WalkSpeed", speedRamp = 0,
@@ -157,10 +171,21 @@ local DEFAULTS = {
     flyEnabled = false, flyMode = "Híbrido", flySpeed = 80, flyStyle = "Camera", flyGyro = true,
     flyKey = "None", flyHybridSpeed = 40, flyHybridHover = true,
     scannerCapture = false, scannerLog = false,
-    fps120 = false, screenStretchEnabled = false, screenStretchFov = 100,
+    fps120 = false, fpsMax = false, rgbTheme = false,
+    screenStretchEnabled = false, screenStretchFov = 100,
 }
 local CFG = {}
 for k, v in pairs(DEFAULTS) do CFG[k] = v end
+
+-- Referência estática usada para restaurar a cor ao sair do RGB.
+local RGBTheme = {
+    enabled = false,
+    baseColor = CFG.uiAccentColor,
+    connection = nil,
+    targets = {},
+    accumulator = 0,
+}
+local setRGBTheme
 
 local ScreenStretch = { enabled = false, states = setmetatable({}, { __mode = "k" }) }
 function ScreenStretch.apply()
@@ -592,17 +617,8 @@ function Trig.fire()
     if CFG.trigMethod == "Tool" then
         local tool = equippedTool()
         if tool and tool.Enabled then
-            local ok = pcall(function()
-                tool:Activate()
-            end)
-            if ok then
-                fired = true
-                task.delay(0.045, function()
-                    if tool and tool.Parent then
-                        pcall(function() tool:Deactivate() end)
-                    end
-                end)
-            end
+            local ok = pcall(function() tool:Activate() end)
+            fired = ok
         end
     end
 
@@ -676,20 +692,6 @@ function Trig.step()
     end
 
     local plr = hit and Targeting.enemyOfInstance(hit.Instance)
-    if not plr then
-        -- Fallback preciso para avatares com acessórios/rigs que interceptam o raycast.
-        -- A verificação de visibilidade continua ativa para não disparar através de paredes.
-        local candidate = Targeting.pick({
-            center = CFG.fovCenter,
-            part = "Closest",
-            fov = 14,
-            maxDist = maxDist,
-            priority = "Crosshair",
-            wall = true,
-            predict = 0,
-        })
-        plr = candidate and candidate.player or nil
-    end
     if not plr then
         Trig.since, Trig.target = nil, nil
         return
@@ -1554,16 +1556,8 @@ do
         f.Visible = true
     end
 
-    local hide
     local function create(plr)
-        local o = { plr = plr, char = nil, shown = false, corners = nil, bones = nil, hl = nil, missingSince = nil, errorSince = nil, deathConn = nil, removingConn = nil }
-        o.removingConn = plr.CharacterRemoving:Connect(function(char)
-            if o.char == char then
-                hide(o)
-                o.char = nil
-                o.missingSince = nil
-            end
-        end)
+        local o = { plr = plr, char = nil, shown = false, corners = nil, bones = nil, hl = nil, missingSince = nil, errorSince = nil }
         o.shadow = frame(UI.overlay)
         o.shadow.BackgroundTransparency = 1
         outline(o.shadow, BLACK, 3)
@@ -1581,7 +1575,7 @@ do
         return o
     end
 
-    hide = function(o)
+    local function hide(o)
         if not o.shown then return end
         o.shown = false
         o.shadow.Visible = false
@@ -1688,16 +1682,11 @@ do
         local cx = x + w * 0.5
         o.shown = true
 
-        local color
-        if CFG.espRgbEnabled then
-            color = Color3.fromHSV((os.clock() * (tonumber(CFG.rgbSpeed) or 0.22)) % 1, 0.92, 1)
-        else
-            color = CFG.espColor
-            if CFG.espTeamColor and plr.Team then color = plr.TeamColor.Color end
-            if CFG.espVisCheck then
-                local head = char:FindFirstChild("Head")
-                if Targeting.visible(camPos, head and head.Position or root.Position, char) then color = CFG.espVisColor end
-            end
+        local color = CFG.espColor
+        if CFG.espTeamColor and plr.Team then color = plr.TeamColor.Color end
+        if CFG.espVisCheck then
+            local head = char:FindFirstChild("Head")
+            if Targeting.visible(camPos, head and head.Position or root.Position, char) then color = CFG.espVisColor end
         end
 
         -- box
@@ -1833,8 +1822,6 @@ do
         kill(o.name); kill(o.info); kill(o.tracer); kill(o.hl)
         if o.corners then for i = 1, #o.corners do kill(o.corners[i]) end end
         if o.bones then for i = 1, #o.bones do kill(o.bones[i]) end end
-        if o.deathConn then pcall(function() o.deathConn:Disconnect() end); o.deathConn = nil end
-        if o.removingConn then pcall(function() o.removingConn:Disconnect() end); o.removingConn = nil end
     end
 
     function ESP.hideAll()
@@ -1870,25 +1857,10 @@ do
                     local rawChar = plr.Character
                     local o = ESP.objs[plr]
 
-                    -- Morte/remoção do personagem: a ESP some imediatamente, sem grace period.
-                    if not rawChar then
-                        if o then
-                            hide(o)
-                            o.char = nil
-                            o.missingSince = nil
-                        end
-                        return
-                    end
-                    local rawHum = rawChar:FindFirstChildOfClass("Humanoid")
-                    if rawHum and rawHum.Health <= 0 then
-                        if o then hide(o) end
-                        return
-                    end
-
-                    -- Só mantém a tolerância curta durante a montagem de um respawn vivo.
+                    -- CharacterAdded/respawn can expose the Model before its Humanoid
+                    -- and root are parented. Do not destroy the overlay on that one frame.
                     if o and o.char ~= rawChar then
                         hide(o)
-                        if o.deathConn then o.deathConn:Disconnect(); o.deathConn = nil end
                         o.char = rawChar
                         o.missingSince = now
                         o.errorSince = nil
@@ -1898,7 +1870,7 @@ do
                     if not char or not root then
                         if o then
                             o.missingSince = o.missingSince or now
-                            if now - o.missingSince > 0.12 then hide(o) end
+                            if now - o.missingSince > 0.40 then hide(o) end
                         end
                         return
                     end
@@ -1907,21 +1879,7 @@ do
                         o = create(plr)
                         ESP.objs[plr] = o
                     end
-                    if o.char ~= char then
-                        if o.deathConn then o.deathConn:Disconnect(); o.deathConn = nil end
-                        o.char = char
-                    end
-                    if hum and (not o.deathConn or o.deathHumanoid ~= hum) then
-                        if o.deathConn then o.deathConn:Disconnect() end
-                        o.deathHumanoid = hum
-                        o.deathConn = hum.Died:Connect(function()
-                            hide(o)
-                        end)
-                    end
-                    if hum and hum.Health <= 0 then
-                        hide(o)
-                        return
-                    end
+                    o.char = char
                     o.missingSince = nil
                     o.errorSince = nil
 
@@ -2266,32 +2224,16 @@ function Move.teleportTo(cframe, description)
         notify("Teleport", "Seu personagem ainda não carregou.")
         return false
     end
-    if typeof(cframe) ~= "CFrame" then
-        notify("Teleport", "Destino inválido.")
-        return false
-    end
     local ok, err = pcall(function()
-        if Workspace.StreamingEnabled then
-            pcall(function() Workspace:RequestStreamAroundAsync(cframe.Position, 1) end)
-        end
-        char:PivotTo(cframe)
         root.AssemblyLinearVelocity = Vector3.zero
         root.AssemblyAngularVelocity = Vector3.zero
+        char:PivotTo(cframe)
     end)
     if not ok then
         notify("Teleport", "Não foi possível teleportar: " .. tostring(err))
         return false
     end
-    -- Aguarda a física local assentar antes de declarar o teleporte concluído.
-    RunService.Heartbeat:Wait()
-    RunService.Heartbeat:Wait()
-    task.wait(0.10)
-    local _, settledRoot = getLocalCharacterRoot()
-    if not settledRoot or (settledRoot.Position - cframe.Position).Magnitude > 12 then
-        notify("Teleport", "O servidor corrigiu a posição ou bloqueou o teleporte.")
-        return false
-    end
-    notify("Teleport", (description or "Destino alcançado.") .. " Aguarde a atualização da posição antes de atacar.")
+    notify("Teleport", description or "Destino alcançado.")
     return true
 end
 
@@ -2330,8 +2272,7 @@ function Move.tpPlayer(playerName)
         notify("Teleport", "Jogador não encontrado ou sem personagem vivo.")
         return
     end
-    local destination = (targetRoot.CFrame * CFrame.new(0, 0, 3.2)).Position
-    Move.teleportTo(CFrame.lookAt(destination, targetRoot.Position), "Teleportado até " .. target.Name .. ".")
+    Move.teleportTo(targetRoot.CFrame * CFrame.new(0, 0, 4), "Teleportado até " .. target.Name .. ".")
 end
 
 function Move.tpNearest()
@@ -2352,8 +2293,7 @@ function Move.tpNearest()
         notify("Teleport", "Nenhum jogador válido encontrado.")
         return
     end
-    local destination = (best.CFrame * CFrame.new(0, 0, 3.2)).Position
-    Move.teleportTo(CFrame.lookAt(destination, best.Position), string.format("Teleportado até o mais próximo (%d studs).", math.floor(bestD)))
+    Move.teleportTo(best.CFrame * CFrame.new(0, 0, 4), string.format("Teleportado até o mais próximo (%d studs).", math.floor(bestD)))
 end
 
 function Move.tpRandom()
@@ -2367,8 +2307,7 @@ function Move.tpRandom()
         return
     end
     local choice = candidates[math.random(1, #candidates)]
-    local destination = (choice.root.CFrame * CFrame.new(0, 0, 3.2)).Position
-    Move.teleportTo(CFrame.lookAt(destination, choice.root.Position), "Destino aleatório: " .. choice.player.Name .. ".")
+    Move.teleportTo(choice.root.CFrame * CFrame.new(0, 0, 4), "Destino aleatório: " .. choice.player.Name .. ".")
 end
 
 function Move.tpSpawn()
@@ -2448,6 +2387,118 @@ function Hitbox.step(force)
             end
         end
     end
+end
+
+
+-- Proxy local: cria uma peça consultável dentro do Character do alvo e a posiciona
+-- no ponto do retículo. Não desloca o rig original nem altera a autoridade do servidor.
+local Prox = {
+    player = nil,
+    character = nil,
+    part = nil,
+    lastUpdate = 0,
+    rayParams = RaycastParams.new(),
+}
+do
+    local okFilter = pcall(function()
+        Prox.rayParams.FilterType = Enum.RaycastFilterType.Exclude
+    end)
+    if not okFilter then
+        pcall(function() Prox.rayParams.FilterType = Enum.RaycastFilterType.Blacklist end)
+    end
+    Prox.rayParams.IgnoreWater = true
+end
+
+function Prox.clear()
+    if Prox.part then
+        pcall(function() Prox.part:Destroy() end)
+    end
+    Prox.player = nil
+    Prox.character = nil
+    Prox.part = nil
+end
+
+function Prox.aimPoint(cam, scale)
+    local viewport = cam.ViewportSize
+    local ray = cam:ViewportPointToRay(viewport.X * 0.5, viewport.Y * 0.5)
+    local ignored = {}
+    if LocalPlayer.Character then
+        ignored[#ignored + 1] = LocalPlayer.Character
+    end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player.Character then
+            ignored[#ignored + 1] = player.Character
+        end
+    end
+    ignored[#ignored + 1] = cam
+    Prox.rayParams.FilterDescendantsInstances = ignored
+
+    local distance = clamp(tonumber(CFG.proxDistance) or 500, 50, 2000)
+    local result = Workspace:Raycast(ray.Origin, ray.Direction * distance, Prox.rayParams)
+    if result then
+        -- Põe o centro um pouco antes da superfície, do lado de quem está mirando.
+        local offset = clamp(0.12 + (scale * 0.025), 0.12, 0.45)
+        return result.Position - ray.Direction * offset, ray.Direction
+    end
+    return ray.Origin + ray.Direction * distance, ray.Direction
+end
+
+function Prox.update(force)
+    if not CFG.proxEnabled then
+        if Prox.part then Prox.clear() end
+        return
+    end
+    local now = os.clock()
+    if not force and now - Prox.lastUpdate < 0.03 then return end
+    Prox.lastUpdate = now
+
+    local cam = Workspace.CurrentCamera
+    if not cam then Prox.clear(); return end
+
+    local candidate = Targeting.pick({
+        center = "Screen",
+        part = CFG.proxPart or "Head",
+        fov = clamp(tonumber(CFG.proxFov) or 220, 20, 800),
+        maxDist = clamp(tonumber(CFG.proxMaxDist) or 1500, 0, 50000),
+        priority = "FOV",
+        wall = false,
+    })
+    if not candidate or not candidate.char or not candidate.hum
+       or candidate.hum.Health <= 0 or not candidate.part then
+        Prox.clear()
+        return
+    end
+
+    if Prox.player ~= candidate.player or Prox.character ~= candidate.char
+       or not Prox.part or not Prox.part.Parent then
+        Prox.clear()
+        local proxy = Instance.new("Part")
+        proxy.Name = candidate.part.Name
+        proxy.Shape = Enum.PartType.Block
+        proxy.Anchored = true
+        proxy.CanCollide = false
+        proxy.CanTouch = false
+        proxy.CanQuery = true
+        proxy.Massless = true
+        proxy.CastShadow = false
+        proxy.Locked = true
+        proxy.Material = Enum.Material.ForceField
+        proxy:SetAttribute("SousaModsProxyHitbox", true)
+        proxy:SetAttribute("SousaModsTargetUserId", candidate.player.UserId)
+        proxy.Parent = candidate.char
+        Prox.player = candidate.player
+        Prox.character = candidate.char
+        Prox.part = proxy
+    end
+
+    local scale = clamp(tonumber(CFG.proxScale) or 3, 1, 20)
+    local point, direction = Prox.aimPoint(cam, scale)
+    local proxy = Prox.part
+    proxy.Name = candidate.part.Name
+    proxy.Size = Vector3.new(2, 2, 2) * scale
+    proxy.CFrame = CFrame.lookAt(point, point + direction)
+    proxy.Color = CFG.uiAccentColor or Color3.fromRGB(240, 52, 10)
+    proxy.Transparency = CFG.proxVisual and 0.58 or 1
 end
 
 -- ============================================================
@@ -2592,8 +2643,17 @@ function Config.apply(key, v)
     elseif key == "scannerCapture" then
         Scan.capture = v and true or false
         if v and Cap.canHook then pcall(Hooks.ensureNamecall) end
-    elseif key == "fps120" then
-        pcall(FPSControl.set120, v)
+    elseif key == "fps120" or key == "fpsMax" then
+        local mode = CFG.fpsMax and "max" or (CFG.fps120 and "120" or "off")
+        local ok, result = FPSControl.setMode(mode)
+        if not ok and mode ~= "off" then
+            notify("FPS", tostring(result))
+        end
+    elseif key == "rgbTheme" then
+        if setRGBTheme then
+            local ok, err = pcall(setRGBTheme, v and true or false)
+            if not ok then notify("Temas", "Falha ao alternar RGB: " .. tostring(err)) end
+        end
     elseif key == "screenStretchEnabled" then
         pcall(ScreenStretch.setEnabled, v)
     elseif key == "screenStretchFov" then
@@ -2610,6 +2670,12 @@ function Config.apply(key, v)
     elseif key == "hitboxScale" then
         Hitbox.lastUpdate = 0
         if CFG.hitboxEnabled then pcall(Hitbox.step, true) end
+    elseif key == "proxEnabled" then
+        if v then pcall(Prox.update, true) else pcall(Prox.clear) end
+    elseif key == "proxScale" or key == "proxFov" or key == "proxMaxDist"
+        or key == "proxDistance" or key == "proxPart" or key == "proxVisual" then
+        Prox.lastUpdate = 0
+        if CFG.proxEnabled then pcall(Prox.update, true) end
     end
 end
 
@@ -2620,7 +2686,11 @@ function Config.save()
     end
     local out = {}
     for k in pairs(DEFAULTS) do
-        out[k] = encodeValue(CFG[k])
+        local value = CFG[k]
+        if k == "uiAccentColor" and RGBTheme.enabled then
+            value = RGBTheme.baseColor
+        end
+        out[k] = encodeValue(value)
     end
     local ok, err = pcall(function() writefile(FILE, HttpService:JSONEncode(out)) end)
     if ok then
@@ -2647,7 +2717,8 @@ function Config.load()
     end
     local n = 0
     for k, def in pairs(DEFAULTS) do
-        if data[k] ~= nil then
+        -- O RGB é ligado por último, depois da cor-base ser restaurada.
+        if k ~= "rgbTheme" and data[k] ~= nil then
             local raw = data[k]
             if k == "silentHookMethod" and raw == "Função" then raw = "Namecall" end
             if k == "espTeams" and raw == false then raw = true end
@@ -2660,10 +2731,15 @@ function Config.load()
             end
         end
     end
+    if data.rgbTheme ~= nil then
+        Config.apply("rgbTheme", data.rgbTheme == true)
+        n = n + 1
+    end
     notify("Config", n .. " opções carregadas.")
 end
 
 function Config.reset()
+    Config.apply("rgbTheme", false)
     for k, def in pairs(DEFAULTS) do
         Config.apply(k, def)
     end
@@ -2686,6 +2762,7 @@ local function startLoops()
     Janitor.connect(RunService.RenderStepped, function(dt)
         safe("overlay", Overlay.update)
         safe("esp", ESP.update)
+        safe("prox", Prox.update)
         safe("fly", Fly.step, dt)
         safe("hunt", Hunt.step)
         safe("trigger", Trig.step)
@@ -2700,6 +2777,7 @@ local function startLoops()
     end)
     Janitor.connect(Players.PlayerRemoving, function(p)
         ESP.remove(p)
+        if Prox.player == p then Prox.clear() end
     end)
 end
 
@@ -2715,6 +2793,7 @@ local function unload()
     pcall(FPSControl.restore)
     pcall(ScreenStretch.setEnabled, false)
     pcall(Hitbox.restoreAll)
+    pcall(Prox.clear)
     pcall(ESP.clear)
     Janitor.clean()
     if type(genv.SousaMods) == "table" and genv.SousaMods.Unload == unload then genv.SousaMods = nil end
@@ -2739,15 +2818,16 @@ genv.SousaMods = {
     Scan = Scan,
     Move = Move,
     Hitbox = Hitbox,
+    Prox = Prox,
     Weapons = Weapons,
     SaveConfig = Config.save,
     LoadConfig = Config.load,
     ResetConfig = Config.reset,
 }
 -- ============================================================
--- Interface (Sousa UI 1.18.3)
+-- Interface (Sousa UI 1.18.4)
 -- ============================================================
-local uiOk = safe("interface v1.18.2", function()
+local uiOk = safe("interface v1.18.4", function()
 local unloadMods = unload
 
 -- Sousa Mods UI v2 · Luau puro · foco mobile
@@ -3017,7 +3097,7 @@ local profileHoliday = label(profileCard, "🎅", {
     ZIndex = 12,
 })
 
-local function applyAccent(color, transient)
+local function applyAccent(color)
 	if typeof(color) ~= "Color3" then return end
 	local oldAccent = THEME.accent
 	local oldDark = THEME.accentDark
@@ -3028,7 +3108,7 @@ local function applyAccent(color, transient)
 	THEME.accent = color
 	THEME.accentDark = newDark
 	UI.accent = color
-    if not transient then CFG.uiAccentColor = color end
+	CFG.uiAccentColor = color
 	if UI.updateThemeHex then pcall(UI.updateThemeHex, color) end
 
 	local roots = { screenGui }
@@ -3079,24 +3159,108 @@ local function applyAccent(color, transient)
 	end
 end
 
-UI.applyPanelAccent = applyAccent
+-- RGB de cor única: atualiza somente objetos de destaque já identificados.
+-- Não percorre a árvore inteira da interface a cada frame e não reescreve HEX.
+local function captureAccentTargets()
+    local targets, seen = {}, {}
+    local oldAccent, oldDark = THEME.accent, THEME.accentDark
+    local roots = { screenGui }
+    if UI.overlay then roots[#roots + 1] = UI.overlay end
+    if UI.gui then roots[#roots + 1] = UI.gui end
+    if UI.toasts then roots[#roots + 1] = UI.toasts end
 
--- RGB contínuo com cadência limitada para não reconstruir a interface a cada frame.
-local rgbAccumulator = 0
-track(RunService.Heartbeat:Connect(function(dt)
-    if not alive then return end
-    rgbAccumulator = rgbAccumulator + dt
-    if rgbAccumulator < 0.075 then return end
-    rgbAccumulator = 0
-    if CFG.themeRgbEnabled then
-        local rgb = Color3.fromHSV((os.clock() * (tonumber(CFG.rgbSpeed) or 0.22)) % 1, 0.88, 1)
-        applyAccent(rgb, true)
+    local function add(obj, property, isDark)
+        if not seen[obj] then seen[obj] = {} end
+        if seen[obj][property] then return end
+        seen[obj][property] = true
+        targets[#targets + 1] = { object = obj, property = property, dark = isDark }
     end
-end))
+
+    for _, root in ipairs(roots) do
+        for _, obj in ipairs(root:GetDescendants()) do
+            if obj:IsA("GuiObject") then
+                for _, property in ipairs({ "BackgroundColor3", "TextColor3", "ImageColor3" }) do
+                    local ok, current = pcall(function() return obj[property] end)
+                    if ok and current == oldAccent then add(obj, property, false)
+                    elseif ok and current == oldDark then add(obj, property, true) end
+                end
+            elseif obj:IsA("UIStroke") then
+                if obj.Color == oldAccent then add(obj, "Color", false)
+                elseif obj.Color == oldDark then add(obj, "Color", true) end
+            end
+        end
+    end
+    return targets
+end
+
+setRGBTheme = function(enabled)
+    enabled = enabled and true or false
+    if enabled == RGBTheme.enabled then return true end
+
+    if enabled then
+        RGBTheme.baseColor = CFG.uiAccentColor or THEME.accent
+        RGBTheme.targets = captureAccentTargets()
+        RGBTheme.accumulator = 0
+        RGBTheme.enabled = true
+        if UI.updateThemeHex then UI.updateThemeHex("RGB") end
+        RGBTheme.connection = RunService.Heartbeat:Connect(function(dt)
+            if not alive or not RGBTheme.enabled then return end
+            RGBTheme.accumulator = RGBTheme.accumulator + dt
+            if RGBTheme.accumulator < 0.05 then return end
+            RGBTheme.accumulator = 0
+
+            local hue = (os.clock() * 0.14) % 1
+            local color = Color3.fromHSV(hue, 0.92, 1)
+            local dark = darkenAccent(color)
+            THEME.accent, THEME.accentDark = color, dark
+            UI.accent = color
+            CFG.uiAccentColor = color
+
+            for i = #RGBTheme.targets, 1, -1 do
+                local target = RGBTheme.targets[i]
+                local obj = target.object
+                if obj and obj.Parent then
+                    pcall(function()
+                        obj[target.property] = target.dark and dark or color
+                    end)
+                else
+                    table.remove(RGBTheme.targets, i)
+                end
+            end
+            for i = #accentGradients, 1, -1 do
+                local gradient = accentGradients[i]
+                if gradient and gradient.Parent then
+                    gradient.Color = ColorSequence.new(dark, color)
+                else
+                    table.remove(accentGradients, i)
+                end
+            end
+        end)
+        return true
+    end
+
+    RGBTheme.enabled = false
+    if RGBTheme.connection then
+        RGBTheme.connection:Disconnect()
+        RGBTheme.connection = nil
+    end
+    RGBTheme.targets = {}
+    local restoreColor = RGBTheme.baseColor or DEFAULTS.uiAccentColor
+    applyAccent(restoreColor)
+    RGBTheme.baseColor = restoreColor
+    return true
+end
+
+UI.applyPanelAccent = applyAccent
 
 local function unload()
 	if not alive then return end
 	alive = false
+    RGBTheme.enabled = false
+    if RGBTheme.connection then
+        pcall(function() RGBTheme.connection:Disconnect() end)
+        RGBTheme.connection = nil
+    end
 	for i = #connections, 1, -1 do
 		local c = connections[i]
 		if c and c.Connected then
@@ -3824,7 +3988,7 @@ local patchNotice = frame(mainBody, {
 addCorner(patchNotice, 7)
 addStroke(patchNotice, Color3.fromRGB(235, 190, 112), 1, 0.25)
 addGradient(patchNotice, Color3.fromRGB(84, 26, 25), Color3.fromRGB(25, 61, 43), 0)
-label(patchNotice, "📌  v1.18.3 PATCH  •  TRIGGER FIX  •  ESP INSTANTÂNEA  •  RGB  •  SKINS  •  NEVE 3D", {
+label(patchNotice, "📌  v1.18.4 PATCH  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
     Position = UDim2.fromOffset(10, 0),
     Size = UDim2.new(1, -20, 1, 0),
     TextSize = 11,
@@ -3926,83 +4090,90 @@ local santaPom = frame(christmasTop, {
 addCorner(santaPom, 100)
 addStroke(santaPom, Color3.fromRGB(220, 229, 240), 1, 0.25)
 
--- Neve real: ParticleEmitter 3D com textura de floco, não bolinhas de UI.
--- O emissor acompanha a câmera local; os flocos caem no mundo e têm rotação/deriva.
-local snowEmitterPart = Instance.new("Part")
-snowEmitterPart.Name = "SousaModsSnowEmitter"
-snowEmitterPart.Anchored = true
-snowEmitterPart.CanCollide = false
-snowEmitterPart.CanTouch = false
-snowEmitterPart.CanQuery = false
-snowEmitterPart.CastShadow = false
-snowEmitterPart.Transparency = 1
-snowEmitterPart.Size = Vector3.new(34, 1, 34)
-snowEmitterPart.CFrame = CFrame.new(0, 0, 0)
-snowEmitterPart.Parent = Workspace
-Janitor.add(snowEmitterPart)
-
-local snowAttachment = Instance.new("Attachment")
-snowAttachment.Name = "SnowAttachment"
-snowAttachment.Parent = snowEmitterPart
-local snowEmitter = Instance.new("ParticleEmitter")
-snowEmitter.Name = "SoftFallingSnow"
-snowEmitter.Texture = "rbxassetid://8163218169"
-snowEmitter.Enabled = true
-snowEmitter.Rate = 32
-snowEmitter.Lifetime = NumberRange.new(5.5, 8.5)
-snowEmitter.Speed = NumberRange.new(1.2, 2.8)
-snowEmitter.Acceleration = Vector3.new(0, -1.1, 0)
-snowEmitter.Drag = 1.6
-snowEmitter.EmissionDirection = Enum.NormalId.Bottom
-snowEmitter.SpreadAngle = Vector2.new(12, 12)
-snowEmitter.Shape = Enum.ParticleEmitterShape.Box
-snowEmitter.ShapeStyle = Enum.ParticleEmitterShapeStyle.Volume
-snowEmitter.Size = NumberSequence.new({
-    NumberSequenceKeypoint.new(0, 0.16),
-    NumberSequenceKeypoint.new(0.65, 0.22),
-    NumberSequenceKeypoint.new(1, 0.18),
-})
-snowEmitter.Transparency = NumberSequence.new({
-    NumberSequenceKeypoint.new(0, 0.08),
-    NumberSequenceKeypoint.new(0.82, 0.12),
-    NumberSequenceKeypoint.new(1, 1),
-})
-snowEmitter.Color = ColorSequence.new(Color3.fromRGB(248, 251, 255))
-snowEmitter.LightEmission = 0.12
-snowEmitter.LightInfluence = 0.25
-snowEmitter.Rotation = NumberRange.new(0, 360)
-snowEmitter.RotSpeed = NumberRange.new(-24, 24)
-snowEmitter.LockedToPart = false
-snowEmitter.Parent = snowAttachment
-Janitor.connect(RunService.RenderStepped, function()
-    local cam = Workspace.CurrentCamera
-    if cam and snowEmitterPart.Parent then
-        snowEmitterPart.CFrame = CFrame.new(cam.CFrame.Position + Vector3.new(0, 11, 0))
-    end
-end)
-
--- Acúmulo de neve fofa nas laterais: faixas macias e alongadas, sem partículas circulares de UI.
+-- Neve branca fofa acumulada nas duas laterais do painel.
 local snowWhite = Color3.fromRGB(248, 252, 255)
-local function addSnowDrift(side, y, height, transparency)
-    local drift = frame(mainBody, {
-        AnchorPoint = Vector2.new(side == "right" and 1 or 0, 0),
-        Position = UDim2.new(side == "right" and 1 or 0, side == "right" and -2 or 2, 0, y),
-        Size = UDim2.new(0, 13, 0, height),
+local function makeSnowPuff(parent, xScale, xOffset, yOffset, size, rightSide)
+    local puff = frame(parent, {
+        AnchorPoint = Vector2.new(rightSide and 1 or 0, 0.5),
+        Position = UDim2.new(xScale, xOffset, 0, yOffset),
+        Size = UDim2.fromOffset(size, size),
         BackgroundColor3 = snowWhite,
-        BackgroundTransparency = transparency,
+        BackgroundTransparency = 0.12,
         ZIndex = 6,
     })
-    addCorner(drift, 8)
-    local sheen = addGradient(drift, Color3.fromRGB(255, 255, 255), Color3.fromRGB(214, 233, 250), side == "right" and 0 or 180)
-    sheen.Transparency = NumberSequence.new({
-        NumberSequenceKeypoint.new(0, 0.12),
-        NumberSequenceKeypoint.new(1, 0.62),
-    })
-    return drift
+    addCorner(puff, 100)
+    addStroke(puff, Color3.fromRGB(255, 255, 255), 1, 0.42)
+    return puff
 end
-for _, y in ipairs({ 134, 284, 436 }) do
-    addSnowDrift("left", y, 105, 0.34)
-    addSnowDrift("right", y + 48, 112, 0.3)
+local leftSnow = frame(mainBody, {
+    Position = UDim2.fromOffset(0, 128), Size = UDim2.new(0, 10, 1, -138),
+    BackgroundColor3 = snowWhite, BackgroundTransparency = 0.68, ZIndex = 5,
+})
+addCorner(leftSnow, 8)
+local rightSnow = frame(mainBody, {
+    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, 128),
+    Size = UDim2.new(0, 10, 1, -138), BackgroundColor3 = snowWhite,
+    BackgroundTransparency = 0.68, ZIndex = 5,
+})
+addCorner(rightSnow, 8)
+for _, y in ipairs({ 154, 238, 326, 418, 514 }) do
+    local sizeL = 16 + (y % 3) * 4
+    local sizeR = 15 + (y % 4) * 4
+    makeSnowPuff(mainBody, 0, 2, y, sizeL, false)
+    makeSnowPuff(mainBody, 1, -2, y + 28, sizeR, true)
+end
+-- Flocos reais em movimento (partículas brancas), confinados às bordas para não cobrir os controles.
+local snowflakes = {}
+for i = 1, 26 do
+    local onLeft = i % 2 == 0
+    local size = math.random(3, 7)
+    local xOffset = math.random(5, 25)
+    local xScale = onLeft and 0 or 1
+    local flake = frame(mainBody, {
+        AnchorPoint = Vector2.new(onLeft and 0 or 1, 0.5),
+        Position = UDim2.new(xScale, onLeft and xOffset or -xOffset, 0, math.random(125, 580)),
+        Size = UDim2.fromOffset(size, size),
+        BackgroundColor3 = snowWhite,
+        BackgroundTransparency = math.random(12, 42) / 100,
+        ZIndex = 7,
+    })
+    addCorner(flake, 100)
+    addStroke(flake, Color3.fromRGB(255, 255, 255), 1, 0.55)
+    snowflakes[#snowflakes + 1] = { gui = flake, left = onLeft, x = xOffset }
+end
+
+task.spawn(function()
+    local tick = 0
+    while alive and mainBody.Parent do
+        tick = tick + 1
+        for i, bulb in ipairs(christmasLights) do
+            if bulb.Parent then
+                local goal = (tick + i) % 2 == 0 and 0.03 or 0.58
+                TweenService:Create(bulb, TweenInfo.new(0.38, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+                    BackgroundTransparency = goal,
+                }):Play()
+            end
+        end
+        task.wait(0.38)
+    end
+end)
+for index, particle in ipairs(snowflakes) do
+    task.spawn(function()
+        local flake = particle.gui
+        while alive and flake.Parent do
+            local startY = math.random(128, math.max(150, mainBody.AbsoluteSize.Y - 30))
+            local endY = mainBody.AbsoluteSize.Y + 24
+            local drift = math.random(-7, 7)
+            flake.Position = UDim2.new(particle.left and 0 or 1, (particle.left and particle.x or -particle.x), 0, startY)
+            local duration = math.random(35, 68) / 10
+            local fall = TweenService:Create(flake, TweenInfo.new(duration, Enum.EasingStyle.Linear), {
+                Position = UDim2.new(particle.left and 0 or 1, (particle.left and particle.x or -particle.x) + drift, 0, endY),
+            })
+            fall:Play()
+            fall.Completed:Wait()
+            if not alive then break end
+        end
+    end)
 end
 
 -- Reflexo animado no cordão para dar sensação de luz correndo pelo painel.
@@ -4205,6 +4376,32 @@ addButton(hitbox, "Sobre a hitbox local", THEME.muted, function()
     notify("Hitbox local", "A alteração é apenas no cliente; o servidor ainda decide os acertos registrados.")
 end)
 
+local prox = createTab("Prox", "box", "Hitbox proxy local posicionada no retículo.")
+addToggle(prox, "Ativar Hitbox Proxy", CFG.proxEnabled, function(on)
+    Config.apply("proxEnabled", on)
+end)
+addToggle(prox, "Mostrar bloco da hitbox", CFG.proxVisual, function(on)
+    Config.apply("proxVisual", on)
+end)
+addDropdown(prox, "Parte associada ao alvo", { "Head", "Chest", "Root", "Closest" }, CFG.proxPart, function(opt)
+    Config.apply("proxPart", opt)
+end)
+addSlider(prox, "Tamanho do bloco", 1, 20, CFG.proxScale, 0.5, "x", function(v)
+    Config.apply("proxScale", v)
+end)
+addSlider(prox, "FOV para selecionar alvo", 20, 800, CFG.proxFov, 10, "px", function(v)
+    Config.apply("proxFov", v)
+end)
+addSlider(prox, "Distância máxima do alvo", 50, 5000, CFG.proxMaxDist, 50, " studs", function(v)
+    Config.apply("proxMaxDist", v)
+end)
+addSlider(prox, "Alcance do ponto de mira", 50, 2000, CFG.proxDistance, 50, " studs", function(v)
+    Config.apply("proxDistance", v)
+end)
+addButton(prox, "Como funciona", THEME.muted, function()
+    notify("Prox local", "Cria uma peça consultável dentro do Character do alvo e a move para o ponto central da mira. Só é reconhecida por armas que consultam peças locais do personagem; o servidor pode validar e rejeitar o acerto.")
+end)
+
 local trig = createTab("Trigger", "grid", "Controles de disparo.")
 addToggle(trig, "Ativar Triggerbot", false, function(on) Config.apply("trigEnabled", on) end)
 addSlider(trig, "Delay antes do tiro", 0, 0.5, 0.05, 0.01, "s", function(v) Config.apply("trigDelay", v) end)
@@ -4247,12 +4444,6 @@ addToggle(esp, "Skeleton", false, function(on) Config.apply("espSkeleton", on) e
 addToggle(esp, "Chams (Highlight)", false, function(on) Config.apply("espChams", on) end)
 addToggle(esp, "Usar cor do time", false, function(on) Config.apply("espTeamColor", on) end)
 addToggle(esp, "Mudar cor se visível", false, function(on) Config.apply("espVisCheck", on) end)
-addToggle(esp, "ESP RGB / arco-íris", CFG.espRgbEnabled, function(on)
-    Config.apply("espRgbEnabled", on)
-end)
-addSlider(esp, "Velocidade RGB da ESP", 0.05, 1.5, CFG.rgbSpeed, 0.05, "x", function(v)
-    Config.apply("rgbSpeed", v)
-end)
 
 local mover = createTab("Mover", "box", "Movimento e posição.")
 addToggle(mover, "Ativar Fly", false, function(on) Config.apply("flyEnabled", on) end)
@@ -4338,6 +4529,9 @@ label(temas, "PERSONALIZAÇÃO DA INTERFACE", {
 })
 local themeHexBox
 local function chooseThemeColor(color)
+    if RGBTheme.enabled and setRGBTheme then
+        Config.apply("rgbTheme", false)
+    end
     Config.apply("uiAccentColor", color)
     if themeHexBox then themeHexBox.Text = color:ToHex():upper() end
 end
@@ -4386,9 +4580,13 @@ themeHexBox = make("TextBox", {
     TextSize = 14,
     TextXAlignment = Enum.TextXAlignment.Left,
 }, hexField)
-UI.updateThemeHex = function(color)
+UI.updateThemeHex = function(value)
     if themeHexBox and themeHexBox.Parent then
-        themeHexBox.Text = color:ToHex():upper()
+        if typeof(value) == "Color3" then
+            themeHexBox.Text = value:ToHex():upper()
+        else
+            themeHexBox.Text = tostring(value or "")
+        end
     end
 end
 addButton(temas, "Aplicar código HEX", THEME.accent, function()
@@ -4407,26 +4605,20 @@ end)
 addButton(temas, "Restaurar cor padrão", THEME.text, function()
     chooseThemeColor(DEFAULTS.uiAccentColor)
 end)
-addToggle(temas, "Tema RGB / arco-íris", CFG.themeRgbEnabled, function(on)
-    Config.apply("themeRgbEnabled", on)
-    if not on then applyAccent(CFG.uiAccentColor) end
-end)
-addSlider(temas, "Velocidade do RGB", 0.05, 1.5, CFG.rgbSpeed, 0.05, "x", function(v)
-    Config.apply("rgbSpeed", v)
+addToggle(temas, "RGB arco-íris (cor única dinâmica)", false, function(on)
+    Config.apply("rgbTheme", on)
 end)
 
-
-local skinTab = createTab("Skins", "user", "Escolha um jogador, veja a aparência e copie a skin.")
-label(skinTab, "COPIAR E VISUALIZAR SKINS", {
+label(temas, "VISUALIZAR / COPIAR SKIN", {
     Size = UDim2.new(1, 0, 0, 20), FontFace = FONT.bold,
-    TextSize = 13, TextColor3 = THEME.text, LayoutOrder = #skinTab:GetChildren(),
+    TextSize = 13, TextColor3 = THEME.text, LayoutOrder = #temas:GetChildren(),
 })
 local selectedSkinPlayer = nil
 
-local skinCard = frame(skinTab, {
+local skinCard = frame(temas, {
     Size = UDim2.new(1, 0, 0, 154),
     BackgroundColor3 = THEME.card,
-    LayoutOrder = #skinTab:GetChildren(),
+    LayoutOrder = #temas:GetChildren(),
 })
 addCorner(skinCard, 8)
 addStroke(skinCard, THEME.stroke, 1, 0.35)
@@ -4608,10 +4800,10 @@ local function updateSkinPreview(name)
     end)
 end
 -- Seletor de jogadores com retrato de avatar em cada quadradinho.
-local skinTargetArea = frame(skinTab, {
+local skinTargetArea = frame(temas, {
     Size = UDim2.new(1, 0, 0, 132),
     BackgroundTransparency = 1,
-    LayoutOrder = #skinTab:GetChildren(),
+    LayoutOrder = #temas:GetChildren(),
 })
 label(skinTargetArea, "ESCOLHA UM JOGADOR  ·  TOQUE NO AVATAR", {
     Position = UDim2.fromOffset(2, 0),
@@ -4723,78 +4915,158 @@ track(Players.PlayerRemoving:Connect(function(leaving)
     if selectedSkinPlayer == leaving.Name then selectedSkinPlayer = nil end
     task.defer(refreshSkinPlayerCards)
 end))
-addButton(skinTab, "Atualizar lista de jogadores", THEME.text, refreshSkinPlayerCards)
-addButton(skinTab, "Atualizar prévia da skin", THEME.text, function()
+addButton(temas, "Atualizar lista de jogadores", THEME.text, refreshSkinPlayerCards)
+addButton(temas, "Atualizar prévia da skin", THEME.text, function()
     updateSkinPreview(selectedSkinPlayer)
 end)
 refreshSkinPlayerCards()
-addButton(skinTab, "Copiar skin selecionada", THEME.accent, function()
+local function copyReplicatedAppearance(sourceCharacter, destinationCharacter, destinationHumanoid)
+    if not sourceCharacter or not destinationCharacter or not destinationHumanoid then
+        return false, "Personagem de origem ou destino indisponível."
+    end
+
+    local appearanceClasses = {
+        Accessory = true,
+        Shirt = true,
+        Pants = true,
+        ShirtGraphic = true,
+        BodyColors = true,
+        CharacterMesh = true,
+    }
+    local clones = {}
+    for _, item in ipairs(sourceCharacter:GetChildren()) do
+        if appearanceClasses[item.ClassName] then
+            local ok, clone = pcall(function() return item:Clone() end)
+            if ok and clone then
+                clones[#clones + 1] = clone
+            end
+        end
+    end
+
+    local sourceHead = sourceCharacter:FindFirstChild("Head")
+    local destinationHead = destinationCharacter:FindFirstChild("Head")
+    local faceClones = {}
+    if sourceHead and destinationHead then
+        for _, decal in ipairs(sourceHead:GetChildren()) do
+            if decal:IsA("Decal") and decal.Name:lower() == "face" then
+                local ok, clone = pcall(function() return decal:Clone() end)
+                if ok and clone then faceClones[#faceClones + 1] = clone end
+            end
+        end
+    end
+
+    if #clones == 0 and #faceClones == 0 then
+        return false, "A aparência atual não foi replicada no personagem."
+    end
+
+    for _, item in ipairs(destinationCharacter:GetChildren()) do
+        if appearanceClasses[item.ClassName] then
+            pcall(function() item:Destroy() end)
+        end
+    end
+    if destinationHead then
+        for _, decal in ipairs(destinationHead:GetChildren()) do
+            if decal:IsA("Decal") and decal.Name:lower() == "face" then
+                pcall(function() decal:Destroy() end)
+            end
+        end
+    end
+
+    local applied = 0
+    for _, clone in ipairs(clones) do
+        local inserted = false
+        if clone:IsA("Accessory") then
+            local ok = pcall(function() destinationHumanoid:AddAccessory(clone) end)
+            inserted = ok
+            if not inserted then
+                inserted = pcall(function() clone.Parent = destinationCharacter end)
+            end
+        else
+            inserted = pcall(function() clone.Parent = destinationCharacter end)
+        end
+        if inserted then
+            applied = applied + 1
+        else
+            pcall(function() clone:Destroy() end)
+        end
+    end
+    if destinationHead then
+        for _, clone in ipairs(faceClones) do
+            local inserted = pcall(function() clone.Parent = destinationHead end)
+            if inserted then applied = applied + 1 end
+        end
+    end
+    return applied > 0, applied
+end
+
+local function applyDescriptionFallback(target, destinationHumanoid)
+    local sourceHumanoid = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
+    local description
+    if sourceHumanoid then
+        local ok, result = pcall(function()
+            return sourceHumanoid:GetAppliedDescription()
+        end)
+        if ok then description = result end
+    end
+    if not description then
+        local ok, result = pcall(function()
+            return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
+        end)
+        if ok then description = result end
+    end
+    if not description then
+        return false, "Não consegui obter a descrição da aparência."
+    end
+
+    local lastError = "Nenhum método de aplicação disponível."
+    for _, methodName in ipairs({
+        "ApplyDescriptionReset",
+        "ApplyDescription",
+        "ApplyDescriptionResetAsync",
+        "ApplyDescriptionAsync",
+    }) do
+        local method = destinationHumanoid[methodName]
+        if type(method) == "function" then
+            local ok, err = pcall(function()
+                return method(destinationHumanoid, description)
+            end)
+            if ok then return true, methodName end
+            lastError = tostring(err)
+        end
+    end
+    return false, lastError
+end
+
+addButton(temas, "Copiar skin selecionada", THEME.accent, function()
     local target = findPlayerByName(selectedSkinPlayer)
     if not target then
         notify("Skin", "Selecione um jogador válido primeiro.")
         return
     end
     task.spawn(function()
-        local description
-        local targetHumanoid = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
-        if targetHumanoid then
-            local gotApplied, applied = pcall(function()
-                return targetHumanoid:GetAppliedDescription()
-            end)
-            if gotApplied then description = applied end
-        end
-        if not description then
-            local okDescription, result = pcall(function()
-                return Players:GetHumanoidDescriptionFromUserIdAsync(target.UserId)
-            end)
-            if okDescription then description = result end
-        end
-        if not description then
-            notify("Skin", "Não consegui ler a aparência atual desse jogador.")
+        local sourceCharacter = target.Character
+        local destinationCharacter = player.Character
+        local destinationHumanoid = destinationCharacter and destinationCharacter:FindFirstChildOfClass("Humanoid")
+        if not sourceCharacter or not destinationCharacter or not destinationHumanoid then
+            notify("Skin", "Aguarde os dois personagens carregarem e tente novamente.")
             return
         end
-        local character = player.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        if not humanoid then
-            notify("Skin", "Seu personagem ainda não carregou.")
+
+        local copied, result = copyReplicatedAppearance(sourceCharacter, destinationCharacter, destinationHumanoid)
+        if copied then
+            notify("Skin", "Skin atual copiada localmente (" .. tostring(result) .. " itens).")
             return
         end
-        local okApply, applyErr = pcall(function()
-            humanoid:ApplyDescriptionResetAsync(description)
-        end)
-        if not okApply then
-            local fallbackOk, fallbackErr = pcall(function()
-                humanoid:ApplyDescriptionAsync(description)
-            end)
-            if fallbackOk then
-                okApply = true
-            else
-                applyErr = tostring(applyErr) .. " | async fallback: " .. tostring(fallbackErr)
-                local legacyOk, legacyErr = pcall(function()
-                    if humanoid.ApplyDescriptionReset then
-                        humanoid:ApplyDescriptionReset(description)
-                    elseif humanoid.ApplyDescription then
-                        humanoid:ApplyDescription(description)
-                    else
-                        error("API de aplicação indisponível")
-                    end
-                end)
-                if legacyOk then
-                    okApply = true
-                else
-                    applyErr = tostring(applyErr) .. " | legacy fallback: " .. tostring(legacyErr)
-                end
-            end
-        end
-        if okApply then
-            notify("Skin", "Aparência aplicada localmente. O servidor pode restaurar seu avatar.")
+
+        local fallbackOk, fallbackResult = applyDescriptionFallback(target, destinationHumanoid)
+        if fallbackOk then
+            notify("Skin", "Skin aplicada pela descrição do avatar (" .. tostring(fallbackResult) .. ").")
         else
-            notify("Skin", "Não foi possível aplicar a aparência: " .. tostring(applyErr))
+            notify("Skin", "Falha ao copiar: " .. tostring(fallbackResult or result))
         end
     end)
 end)
 updateSkinPreview(selectedSkinPlayer)
-
 
 local scanner = createTab("Scanner", "box", "Diagnóstico.")
 addButton(scanner, "Diagnóstico de jogadores", THEME.text, function() Diag.report() end)
@@ -4802,6 +5074,7 @@ addToggle(scanner, "Mostrar no console (F9)", false, function(on) Config.apply("
 
 local tela = createTab("Tela", "eye", "Desempenho e câmera.")
 addToggle(tela, "Limite de 120 FPS", false, function(on) Config.apply("fps120", on) end)
+addToggle(tela, "FPS máximo (teto 1000)", false, function(on) Config.apply("fpsMax", on) end)
 addToggle(tela, "Efeito tela Wide", false, function(on) Config.apply("screenStretchEnabled", on) end)
 addSlider(tela, "Intensidade Wide (FOV)", 70, 120, 100, 1, "°", function(v) Config.apply("screenStretchFov", v) end)
 
