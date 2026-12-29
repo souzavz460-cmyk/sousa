@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.17  (Luau, executor) - Com interface (Sousa UI 1.17.1)
+    SOUSA MODS v1.18.1  (Luau, mobile UI) - Holiday Patch
     Versão sem Aimbot. ESP, HUD e avisos trazidos da versão completa.
 ]]
 
@@ -22,7 +22,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.18"
+local VERSION = "1.18.1"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -2700,14 +2700,15 @@ local THEME = {
 }
 
 local LAYOUT = {
-	width = 440, height = 352,
-	compactWidth = 372, compactHeight = 296,
-	sidebar = 82, tabHeight = 64,
+	width = 680, height = 620,
+	compactWidth = 560, compactHeight = 500,
+	sidebar = 94, tabHeight = 72,
 }
 
-local FAMILY = Font.fromEnum(Enum.Font.RobotoCondensed).Family
+-- Tipografia atualizada: Gotham, mais legível em telas mobile.
+local FAMILY = Font.fromEnum(Enum.Font.Gotham).Family
 local FONT = {
-	regular = Font.new(FAMILY, Enum.FontWeight.Regular),
+	regular = Font.new(FAMILY, Enum.FontWeight.Medium),
 	bold = Font.new(FAMILY, Enum.FontWeight.Bold),
 }
 local WHITE = Color3.new(1, 1, 1)
@@ -2836,7 +2837,7 @@ local screenGui = make("ScreenGui", {
 local profileCard = frame(screenGui, {
     Name = "SousaUserProfile",
     Position = UDim2.fromOffset(12, 12),
-    Size = UDim2.fromOffset(184, 48),
+    Size = UDim2.fromOffset(208, 58),
     BackgroundColor3 = THEME.card,
     Visible = false,
     ZIndex = 10,
@@ -2844,24 +2845,24 @@ local profileCard = frame(screenGui, {
 addCorner(profileCard, 10)
 addStroke(profileCard, THEME.accent, 1.3, 0.2)
 local profileImage = make("ImageLabel", {
-    Position = UDim2.fromOffset(5, 5),
-    Size = UDim2.fromOffset(38, 38),
+    Position = UDim2.fromOffset(6, 6),
+    Size = UDim2.fromOffset(46, 46),
     BackgroundColor3 = THEME.window,
     Image = "",
     ZIndex = 11,
 }, profileCard)
 addCorner(profileImage, 100)
 local profileDisplay = label(profileCard, player.DisplayName or player.Name, {
-    Position = UDim2.fromOffset(50, 5),
-    Size = UDim2.new(1, -56, 0, 19),
+    Position = UDim2.fromOffset(60, 7),
+    Size = UDim2.new(1, -68, 0, 21),
     FontFace = FONT.bold,
     TextSize = 13,
     TextColor3 = THEME.text,
     ZIndex = 11,
 })
 local profileUsername = label(profileCard, "@" .. player.Name, {
-    Position = UDim2.fromOffset(50, 24),
-    Size = UDim2.new(1, -56, 0, 16),
+    Position = UDim2.fromOffset(60, 29),
+    Size = UDim2.new(1, -68, 0, 17),
     TextSize = 11,
     TextColor3 = THEME.muted,
     ZIndex = 11,
@@ -2872,6 +2873,13 @@ task.spawn(function()
     end)
     if ok and profileImage and profileImage.Parent then profileImage.Image = imageUrl end
 end)
+local profileHoliday = label(profileCard, "🎅", {
+    Position = UDim2.new(1, -25, 0, -8),
+    Size = UDim2.fromOffset(26, 24),
+    TextSize = 18,
+    TextXAlignment = Enum.TextXAlignment.Center,
+    ZIndex = 12,
+})
 
 local function applyAccent(color)
 	if typeof(color) ~= "Color3" then return end
@@ -3158,7 +3166,7 @@ local closeDropdown = nil
 local function addToggle(page, text, default, callback)
 	local state = default == true
 	local row = button(page, {
-		Size = UDim2.new(1, 0, 0, 44),
+		Size = UDim2.new(1, 0, 0, 50),
 		BackgroundTransparency = 1,
 		LayoutOrder = #page:GetChildren(),
 	})
@@ -3213,7 +3221,7 @@ local function addToggle(page, text, default, callback)
 end
 
 local function addDropdown(page, text, options, default, callback)
-	local ITEM, CLOSED = 40, 64
+	local ITEM, CLOSED = 48, 70
 	local selected = default or options[1]
 	local open = false
 
@@ -3225,7 +3233,7 @@ local function addDropdown(page, text, options, default, callback)
 	})
 	label(holder, text, { Position = UDim2.fromOffset(2, 0), Size = UDim2.new(1, -2, 0, 16) })
 
-	local box = button(holder, { Position = UDim2.fromOffset(1, 19), Size = UDim2.new(1, -2, 0, 44) })
+	local box = button(holder, { Position = UDim2.fromOffset(1, 19), Size = UDim2.new(1, -2, 0, 48) })
 	addCorner(box, 6)
 	addStroke(box, THEME.stroke, 1, 0.5)
 	pressColor(box, THEME.card, THEME.cardHover)
@@ -3317,7 +3325,7 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 	local value = math.clamp(default, minVal, maxVal)
 
 	local row = frame(page, {
-		Size = UDim2.new(1, 0, 0, 56),
+		Size = UDim2.new(1, 0, 0, 64),
 		BackgroundTransparency = 1,
 		LayoutOrder = #page:GetChildren(),
 	})
@@ -3327,8 +3335,8 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 		RichText = true,
 	})
 	local bar = button(row, {
-		Position = UDim2.fromOffset(0, 20),
-		Size = UDim2.new(1, 0, 0, 36),
+		Position = UDim2.fromOffset(0, 22),
+		Size = UDim2.new(1, 0, 0, 40),
 		BackgroundTransparency = 1,
 	})
 	local rail = frame(bar, {
@@ -3397,10 +3405,10 @@ end
 
 local function addButton(page, text, color, callback)
 	local b = button(page, {
-		Size = UDim2.new(1, 0, 0, 44),
+		Size = UDim2.new(1, 0, 0, 50),
 		Text = text,
 		TextColor3 = color,
-		TextSize = 16,
+		TextSize = 17,
 		FontFace = FONT.bold,
 		LayoutOrder = #page:GetChildren(),
 	})
@@ -3568,7 +3576,7 @@ local indicator = frame(tabList, {
 })
 addCorner(indicator, 2)
 
-local brand = label(sidebar, "SOUSA\nMODS", {
+local brand = label(sidebar, "🎄 SOUSA\nMODS ❄", {
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 1, -10),
 	Size = UDim2.new(1, 0, 0, 28),
@@ -3593,7 +3601,7 @@ label(mainFrame, "❄  ✦  🎄", {
 })
 
 local header = frame(mainBody, {
-	Position = UDim2.fromOffset(SIDE + 11, 10),
+	Position = UDim2.fromOffset(SIDE + 11, 26),
 	Size = UDim2.new(1, -(SIDE + 21), 0, 46),
 	BackgroundTransparency = 1,
 })
@@ -3637,9 +3645,136 @@ end
 local minBtn = windowButton("−", -61, THEME.muted)
 local unloadBtn = windowButton("×", -19, THEME.accent)
 
+-- Aviso fixado: fica sempre visível enquanto o conteúdo das abas rola.
+local patchNotice = frame(mainBody, {
+    Name = "PinnedV118PatchNotice",
+    Position = UDim2.fromOffset(SIDE + 11, 76),
+    Size = UDim2.new(1, -(SIDE + 22), 0, 32),
+    BackgroundColor3 = Color3.fromRGB(78, 28, 25),
+    ZIndex = 8,
+})
+addCorner(patchNotice, 7)
+addStroke(patchNotice, Color3.fromRGB(235, 190, 112), 1, 0.25)
+addGradient(patchNotice, Color3.fromRGB(84, 26, 25), Color3.fromRGB(25, 61, 43), 0)
+label(patchNotice, "📌  v1.18.1 FIX PATCHES  •  PERFIL  •  TEMAS  •  SKINS  •  TELEPORT  •  NATAL", {
+    Position = UDim2.fromOffset(10, 0),
+    Size = UDim2.new(1, -20, 1, 0),
+    TextSize = 11,
+    FontFace = FONT.bold,
+    TextColor3 = Color3.fromRGB(255, 238, 205),
+    TextXAlignment = Enum.TextXAlignment.Center,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+    ZIndex = 9,
+})
+
+-- Cordão natalino com lâmpadas animadas no topo da janela.
+local christmasTop = frame(mainBody, {
+    Name = "ChristmasGarland",
+    Position = UDim2.fromOffset(0, 0),
+    Size = UDim2.new(1, 0, 0, 22),
+    BackgroundTransparency = 1,
+    ZIndex = 20,
+})
+local garlandGreen = Color3.fromRGB(32, 105, 64)
+local garlandCord = frame(christmasTop, {
+    Position = UDim2.new(0, 34, 0, 10),
+    Size = UDim2.new(1, -68, 0, 2),
+    BackgroundColor3 = garlandGreen,
+    ZIndex = 20,
+})
+addCorner(garlandCord, 1)
+for i = 1, 15 do
+    local t = (i - 1) / 14
+    local y = 10 + math.sin(t * math.pi * 2) * 3
+    local strand = frame(christmasTop, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.06 + t * 0.88, 0, 0, y),
+        Size = UDim2.fromOffset(20, 3),
+        Rotation = (i % 2 == 0) and 10 or -10,
+        BackgroundColor3 = garlandGreen,
+        ZIndex = 20,
+    })
+    addCorner(strand, 2)
+end
+local christmasLights = {}
+local lightColors = {
+    Color3.fromRGB(255, 71, 71), Color3.fromRGB(255, 207, 92),
+    Color3.fromRGB(94, 225, 139), Color3.fromRGB(115, 190, 255),
+}
+for i = 1, 13 do
+    local t = (i - 1) / 12
+    local y = 12 + math.sin(t * math.pi * 2) * 3
+    local bulb = frame(christmasTop, {
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.new(0.08 + t * 0.84, 0, 0, y + 4),
+        Size = UDim2.fromOffset(7, 7),
+        BackgroundColor3 = lightColors[((i - 1) % #lightColors) + 1],
+        ZIndex = 22,
+    })
+    addCorner(bulb, 100)
+    addStroke(bulb, Color3.fromRGB(255, 245, 210), 1, 0.25)
+    christmasLights[#christmasLights + 1] = bulb
+end
+label(christmasTop, "🎀", {
+    Position = UDim2.fromOffset(5, -1), Size = UDim2.fromOffset(32, 24),
+    TextSize = 20, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+})
+label(christmasTop, "🔔", {
+    Position = UDim2.new(0.5, -13, 0, -3), Size = UDim2.fromOffset(26, 25),
+    TextSize = 17, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+})
+label(christmasTop, "🍬", {
+    Position = UDim2.new(1, -68, 0, -1), Size = UDim2.fromOffset(28, 24),
+    TextSize = 17, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+})
+label(christmasTop, "🎄", {
+    Position = UDim2.new(1, -38, 0, -1), Size = UDim2.fromOffset(32, 24),
+    TextSize = 18, TextXAlignment = Enum.TextXAlignment.Center, ZIndex = 23,
+})
+local snowflakes = {}
+for i = 1, 6 do
+    local flake = label(mainBody, "❄", {
+        Position = UDim2.new((i % 2 == 0) and 0.006 or 0.976, 0, 0, 28 + (i % 4) * 15),
+        Size = UDim2.fromOffset(15, 15),
+        TextColor3 = Color3.fromRGB(220, 239, 255),
+        TextTransparency = 0.18,
+        TextSize = 13 + (i % 3) * 2,
+        TextXAlignment = Enum.TextXAlignment.Center,
+        ZIndex = 7,
+    })
+    snowflakes[#snowflakes + 1] = flake
+end
+
+task.spawn(function()
+    local tick = 0
+    while alive and mainBody.Parent do
+        tick = tick + 1
+        for i, bulb in ipairs(christmasLights) do
+            if bulb.Parent then
+                local glow = (tick + i) % 2 == 0 and 0 or 0.48
+                TweenService:Create(bulb, TweenInfo.new(0.45, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), {
+                    BackgroundTransparency = glow,
+                }):Play()
+            end
+        end
+        if mainFrame.Visible then
+            for i, flake in ipairs(snowflakes) do
+                if flake.Parent then
+                    local nextY = flake.Position.Y.Offset + 10 + (i % 3) * 3
+                    if nextY > 100 then nextY = 24 + (i % 4) * 12 end
+                    tween(flake, 0.8 + (i % 3) * 0.18, {
+                        Position = UDim2.new(flake.Position.X.Scale, 0, 0, nextY),
+                    }, Enum.EasingStyle.Sine)
+                end
+            end
+        end
+        task.wait(0.75)
+    end
+end)
+
 local pages = frame(mainBody, {
-	Position = UDim2.fromOffset(SIDE + 1, 64),
-	Size = UDim2.new(1, -(SIDE + 1), 1, -70),
+	Position = UDim2.fromOffset(SIDE + 1, 116),
+	Size = UDim2.new(1, -(SIDE + 1), 1, -122),
 	BackgroundTransparency = 1,
 	ClipsDescendants = true,
 })
@@ -3684,6 +3819,7 @@ local function createTab(name, icon, desc)
 		BackgroundTransparency = 1,
 		ZIndex = 2,
 	})
+    pressScale(tabBtn)
 	local _, paint = makeIcon(icon, tabBtn, {
 		AnchorPoint = Vector2.new(0.5, 0),
 		Position = UDim2.new(0.5, 0, 0, 10),
@@ -3746,10 +3882,12 @@ local function fitWindow(recenter)
 	local w = math.min(compact and LAYOUT.compactWidth or LAYOUT.width, screen.X - 16)
 	local h = math.min(compact and LAYOUT.compactHeight or LAYOUT.height, screen.Y - 24)
 
-	tween(mainFrame, 0.2, { Size = UDim2.fromOffset(w, h) })
+	tween(mainFrame, 0.28, { Size = UDim2.fromOffset(w, h) }, Enum.EasingStyle.Quint)
 	headerDesc.Visible = w >= 400
 	headerDivider.Visible = w >= 400
 	brand.Visible = h >= 310
+    patchNotice.Visible = h >= 300
+    patchNotice.Size = UDim2.new(1, -(SIDE + 22), 0, 32)
 
 	if recenter then
 		mainFrame.Position = UDim2.fromScale(0.5, 0.5)
@@ -3767,6 +3905,7 @@ local panelToken = 0
 track(mainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
 	if alive and mainFrame.Visible then
 		panelOpen = true
+        profileCard.Visible = true
 		mainScale.Scale = 0.9
 		tween(mainScale, 0.25, { Scale = 1 }, Enum.EasingStyle.Back)
 	end
@@ -3919,8 +4058,8 @@ addButton(teleport, "5 · Voltar à posição salva", THEME.text, function()
     Move.tpSaved()
 end)
 
-local info = createTab("Info", "gear", "Criador, personalização e visual de jogadores.")
-local creatorCard = frame(info, {
+local temas = createTab("Temas", "gear", "Identidade Sousa Mods, cores e seleção de skins.")
+local creatorCard = frame(temas, {
     Size = UDim2.new(1, 0, 0, 62),
     BackgroundColor3 = THEME.card,
     LayoutOrder = 1,
@@ -3938,7 +4077,7 @@ label(creatorCard, "Criador: Sousa  |  Obrigado por usar!", {
     TextSize = 12, TextColor3 = THEME.muted,
 })
 
-label(info, "PERSONALIZAÇÃO DA INTERFACE", {
+label(temas, "PERSONALIZAÇÃO DA INTERFACE", {
     Size = UDim2.new(1, 0, 0, 20), FontFace = FONT.bold,
     TextSize = 13, TextColor3 = THEME.text, LayoutOrder = 2,
 })
@@ -3957,15 +4096,15 @@ local colorPresets = {
 }
 for _, preset in ipairs(colorPresets) do
     local presetName, presetColor = preset.name, preset.color
-    addButton(info, "●  " .. presetName, presetColor, function()
+    addButton(temas, "●  " .. presetName, presetColor, function()
         chooseThemeColor(presetColor)
     end)
 end
 
-local hexWrap = frame(info, {
+local hexWrap = frame(temas, {
     Size = UDim2.new(1, 0, 0, 58),
     BackgroundTransparency = 1,
-    LayoutOrder = #info:GetChildren(),
+    LayoutOrder = #temas:GetChildren(),
 })
 label(hexWrap, "Cor personalizada (HEX)", {
     Position = UDim2.fromOffset(2, 0),
@@ -3997,10 +4136,10 @@ UI.updateThemeHex = function(color)
         themeHexBox.Text = color:ToHex():upper()
     end
 end
-addButton(info, "Aplicar código HEX", THEME.accent, function()
+addButton(temas, "Aplicar código HEX", THEME.accent, function()
     local hex = trim(themeHexBox.Text):gsub("^#", "")
     if not hex:match("^%x%x%x%x%x%x$") then
-        notify("Info", "Digite seis caracteres HEX, por exemplo FF0000.")
+        notify("Temas", "Digite seis caracteres HEX, por exemplo FF0000.")
         return
     end
     local color = Color3.fromRGB(
@@ -4010,26 +4149,20 @@ addButton(info, "Aplicar código HEX", THEME.accent, function()
     )
     chooseThemeColor(color)
 end)
-addButton(info, "Restaurar cor padrão", THEME.text, function()
+addButton(temas, "Restaurar cor padrão", THEME.text, function()
     chooseThemeColor(DEFAULTS.uiAccentColor)
 end)
 
-label(info, "VISUALIZAR / COPIAR SKIN", {
+label(temas, "VISUALIZAR / COPIAR SKIN", {
     Size = UDim2.new(1, 0, 0, 20), FontFace = FONT.bold,
-    TextSize = 13, TextColor3 = THEME.text, LayoutOrder = #info:GetChildren(),
+    TextSize = 13, TextColor3 = THEME.text, LayoutOrder = #temas:GetChildren(),
 })
-local skinPlayerOptions = {}
-for _, plr in ipairs(Players:GetPlayers()) do
-    if plr ~= player then skinPlayerOptions[#skinPlayerOptions + 1] = plr.Name end
-end
-table.sort(skinPlayerOptions)
-if #skinPlayerOptions == 0 then skinPlayerOptions = { "Sem jogadores" } end
-local selectedSkinPlayer = skinPlayerOptions[1]
+local selectedSkinPlayer = nil
 
-local skinCard = frame(info, {
+local skinCard = frame(temas, {
     Size = UDim2.new(1, 0, 0, 154),
     BackgroundColor3 = THEME.card,
-    LayoutOrder = #info:GetChildren(),
+    LayoutOrder = #temas:GetChildren(),
 })
 addCorner(skinCard, 8)
 addStroke(skinCard, THEME.stroke, 1, 0.35)
@@ -4114,16 +4247,131 @@ local function updateSkinPreview(name)
         local focus = boundsCFrame.Position + Vector3.new(0, boundsSize.Y * 0.05, 0)
         local distance = math.max(boundsSize.Magnitude * 1.45, 6)
         skinCamera.CFrame = CFrame.lookAt(focus + Vector3.new(0, boundsSize.Y * 0.08, distance), focus)
-        skinStatus.Text = "Prévia 3D carregada. O botão abaixo tenta copiar o visual localmente."
+        skinStatus.Text = "Prévia 3D carregada. Toque em Copiar skin para aplicar a aparência."
     end)
 end
-addDropdown(info, "Alvo da skin", skinPlayerOptions, selectedSkinPlayer, function(option)
-    updateSkinPreview(option)
-end)
-addButton(info, "Atualizar prévia da skin", THEME.text, function()
+-- Seletor de jogadores com retrato de avatar em cada quadradinho.
+local skinTargetArea = frame(temas, {
+    Size = UDim2.new(1, 0, 0, 116),
+    BackgroundTransparency = 1,
+    LayoutOrder = #temas:GetChildren(),
+})
+label(skinTargetArea, "ESCOLHA UM JOGADOR  ·  TOQUE NO AVATAR", {
+    Position = UDim2.fromOffset(2, 0),
+    Size = UDim2.new(1, -4, 0, 18),
+    FontFace = FONT.bold,
+    TextSize = 12,
+    TextColor3 = THEME.muted,
+})
+local skinTargetList = make("ScrollingFrame", {
+    Position = UDim2.fromOffset(0, 22),
+    Size = UDim2.new(1, 0, 0, 90),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = THEME.accent,
+    ScrollingDirection = Enum.ScrollingDirection.X,
+    AutomaticCanvasSize = Enum.AutomaticSize.X,
+    CanvasSize = UDim2.fromOffset(0, 0),
+}, skinTargetArea)
+local skinTargetLayout = make("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal,
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    Padding = UDim.new(0, 7),
+}, skinTargetList)
+local skinCardLayout = skinCard.LayoutOrder
+skinTargetArea.LayoutOrder = skinCardLayout
+skinCard.LayoutOrder = skinCardLayout + 1
+local skinTargetButtons = {}
+local function refreshSkinPlayerCards()
+    for _, child in ipairs(skinTargetList:GetChildren()) do
+        if child ~= skinTargetLayout then child:Destroy() end
+    end
+    skinTargetButtons = {}
+    local candidates = {}
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= player then candidates[#candidates + 1] = plr end
+    end
+    table.sort(candidates, function(a, b) return a.Name:lower() < b.Name:lower() end)
+    if #candidates == 0 then
+        local empty = frame(skinTargetList, {
+            Size = UDim2.fromOffset(100, 82),
+            BackgroundColor3 = THEME.card,
+        })
+        addCorner(empty, 7)
+        label(empty, "Sem jogadores", {
+            Size = UDim2.fromScale(1, 1),
+            TextSize = 11,
+            TextColor3 = THEME.muted,
+            TextXAlignment = Enum.TextXAlignment.Center,
+        })
+        selectedSkinPlayer = nil
+        updateSkinPreview(nil)
+        return
+    end
+    for index, target in ipairs(candidates) do
+        local card = button(skinTargetList, {
+            Size = UDim2.fromOffset(82, 82),
+            BackgroundColor3 = THEME.card,
+            BackgroundTransparency = 0,
+            LayoutOrder = index,
+        })
+        addCorner(card, 7)
+        local stroke = addStroke(card, target.Name == selectedSkinPlayer and THEME.accent or THEME.stroke, 1.4, 0.1)
+        local portrait = make("ImageLabel", {
+            Position = UDim2.fromOffset(10, 4),
+            Size = UDim2.fromOffset(62, 58),
+            BackgroundColor3 = THEME.window,
+            BorderSizePixel = 0,
+            Image = "",
+            ScaleType = Enum.ScaleType.Crop,
+        }, card)
+        addCorner(portrait, 6)
+        local playerLabel = label(card, target.DisplayName, {
+            Position = UDim2.fromOffset(2, 63),
+            Size = UDim2.new(1, -4, 0, 15),
+            TextSize = 10,
+            TextColor3 = target.Name == selectedSkinPlayer and THEME.accent or THEME.text,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        })
+        task.spawn(function()
+            local okThumb, imageUrl = pcall(function()
+                return Players:GetUserThumbnailAsync(target.UserId, Enum.ThumbnailType.AvatarThumbnail, Enum.ThumbnailSize.Size100x100)
+            end)
+            if okThumb and portrait.Parent then portrait.Image = imageUrl end
+        end)
+        skinTargetButtons[target.Name] = { stroke = stroke, label = playerLabel }
+        track(card.Activated:Connect(function()
+            selectedSkinPlayer = target.Name
+            for name, parts in pairs(skinTargetButtons) do
+                local selected = name == target.Name
+                parts.stroke.Color = selected and THEME.accent or THEME.stroke
+                parts.label.TextColor3 = selected and THEME.accent or THEME.text
+            end
+            updateSkinPreview(target.Name)
+        end))
+    end
+    if not selectedSkinPlayer or not findPlayerByName(selectedSkinPlayer) then
+        selectedSkinPlayer = candidates[1].Name
+        updateSkinPreview(selectedSkinPlayer)
+    else
+        updateSkinPreview(selectedSkinPlayer)
+    end
+end
+track(Players.PlayerAdded:Connect(function()
+    task.defer(refreshSkinPlayerCards)
+end))
+track(Players.PlayerRemoving:Connect(function(leaving)
+    if selectedSkinPlayer == leaving.Name then selectedSkinPlayer = nil end
+    task.defer(refreshSkinPlayerCards)
+end))
+addButton(temas, "Atualizar lista de jogadores", THEME.text, refreshSkinPlayerCards)
+addButton(temas, "Atualizar prévia da skin", THEME.text, function()
     updateSkinPreview(selectedSkinPlayer)
 end)
-addButton(info, "Copiar skin selecionada (local)", THEME.accent, function()
+refreshSkinPlayerCards()
+addButton(temas, "Copiar skin selecionada", THEME.accent, function()
     local target = findPlayerByName(selectedSkinPlayer)
     if not target then
         notify("Skin", "Selecione um jogador válido primeiro.")
@@ -4153,9 +4401,9 @@ addButton(info, "Copiar skin selecionada (local)", THEME.accent, function()
             end
         end)
         if okApply then
-            notify("Skin", "Visual aplicado localmente. O servidor pode restaurar sua aparência original.")
+            notify("Skin", "Skin copiada. Se a experiência atualizar seu avatar, selecione novamente.")
         else
-            notify("Skin", "A experiência bloqueou a aplicação local: " .. tostring(applyErr))
+            notify("Skin", "A experiência bloqueou a cópia da skin: " .. tostring(applyErr))
         end
     end)
 end)
@@ -4223,7 +4471,7 @@ end))
 -- =====================
 -- INIT
 -- =====================
-selectTab("Info")
+selectTab("Temas")
 fitWindow(true)
 
 end)
