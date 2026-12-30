@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.18.5  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
+    SOUSA MODS v1.18.6  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
     Versão sem Aimbot. ESP, HUD e avisos trazidos da versão completa.
 ]]
 
@@ -22,7 +22,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.18.5"
+local VERSION = "1.18.6"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -2959,7 +2959,7 @@ genv.SousaMods = {
 -- ============================================================
 -- Interface (Sousa UI 1.18.4)
 -- ============================================================
-local uiOk = safe("interface v1.18.4", function()
+local uiOk = safe("interface v1.18.6", function()
 local unloadMods = unload
 
 -- Sousa Mods UI · Luau puro · foco mobile
@@ -4301,7 +4301,7 @@ local patchNotice = frame(mainBody, {
 addCorner(patchNotice, 7)
 addStroke(patchNotice, Color3.fromRGB(235, 190, 112), 1, 0.25)
 addGradient(patchNotice, Color3.fromRGB(84, 26, 25), Color3.fromRGB(25, 61, 43), 0)
-label(patchNotice, "📌  v1.18.5 PATCH  •  IMAGENS FIX  •  TP TOOL  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
+label(patchNotice, "📌  v1.18.6 PATCH  •  ASSETS 3D  •  TP TOOL  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
     Position = UDim2.fromOffset(10, 0),
     Size = UDim2.new(1, -20, 1, 0),
     TextSize = 11,
@@ -4409,11 +4409,13 @@ do
 -- caso o asset esteja privado, pendente de aprovação ou não seja disponibilizado pelo cliente.
 local SNOW_TOP = 128
 local snowH = (LAYOUT and LAYOUT.height or 620)
+-- IDs do tipo Imagem (não os uploads duplicados do tipo Adesivo).
+-- Montanha esquerda/direita ficam nas bordas; floco e cristal são partículas.
 local SNOW_ASSET = {
-    left    = "rbxassetid://122584938953338",
-    right   = "rbxassetid://120501610739973",
-    soft    = "rbxassetid://115706041812230",
-    crystal = "rbxassetid://70649323934075",
+    left    = "rbxassetid://73904928591422",  -- imageneve_monte_esquerda
+    right   = "rbxassetid://100300455829729", -- imageneve_monte_direita
+    soft    = "rbxassetid://100917954302801", -- imageneve_floco_macio
+    crystal = "rbxassetid://82680769106853",  -- imageneve_cristal
 }
 
 local function panelHeight()
@@ -4428,8 +4430,8 @@ end
 local function sideFallback(name, fromLeft)
     local fallback = frame(mainBody, {
         Name = name,
-        Position = fromLeft and UDim2.fromOffset(0, SNOW_TOP) or UDim2.new(1, -38, 0, SNOW_TOP),
-        Size = UDim2.new(0, 38, 1, -SNOW_TOP),
+        Position = fromLeft and UDim2.fromOffset(SIDE + 2, SNOW_TOP) or UDim2.new(1, -48, 0, SNOW_TOP),
+        Size = UDim2.new(0, 48, 1, -SNOW_TOP),
         BackgroundColor3 = Color3.fromRGB(215, 235, 255),
         BackgroundTransparency = 0.18,
         ZIndex = 5,
@@ -4448,8 +4450,8 @@ local rightFallback = sideFallback("SnowRightFallback", false)
 local leftSnowImg = make("ImageLabel", {
     Name = "SnowLeftAsset",
     AnchorPoint = Vector2.new(0, 0),
-    Position = UDim2.fromOffset(0, SNOW_TOP),
-    Size = UDim2.new(0, 38, 1, -SNOW_TOP),
+    Position = UDim2.fromOffset(SIDE + 2, SNOW_TOP),
+    Size = UDim2.new(0, 48, 1, -SNOW_TOP),
     BackgroundTransparency = 1,
     ScaleType = Enum.ScaleType.Stretch,
     Image = SNOW_ASSET.left,
@@ -4462,7 +4464,7 @@ local rightSnowImg = make("ImageLabel", {
     Name = "SnowRightAsset",
     AnchorPoint = Vector2.new(1, 0),
     Position = UDim2.new(1, 0, 0, SNOW_TOP),
-    Size = UDim2.new(0, 38, 1, -SNOW_TOP),
+    Size = UDim2.new(0, 48, 1, -SNOW_TOP),
     BackgroundTransparency = 1,
     ScaleType = Enum.ScaleType.Stretch,
     Image = SNOW_ASSET.right,
@@ -4570,12 +4572,12 @@ end
 local function updateSnowLayout()
     snowH = panelHeight()
     local height = math.max(0, snowH - SNOW_TOP)
-    leftFallback.Size = UDim2.new(0, 38, 0, height)
-    rightFallback.Position = UDim2.new(1, -38, 0, SNOW_TOP)
-    rightFallback.Size = UDim2.new(0, 38, 0, height)
-    leftSnowImg.Size = UDim2.new(0, 38, 0, height)
+    leftFallback.Size = UDim2.new(0, 48, 0, height)
+    rightFallback.Position = UDim2.new(1, -48, 0, SNOW_TOP)
+    rightFallback.Size = UDim2.new(0, 48, 0, height)
+    leftSnowImg.Size = UDim2.new(0, 48, 0, height)
     rightSnowImg.Position = UDim2.new(1, 0, 0, SNOW_TOP)
-    rightSnowImg.Size = UDim2.new(0, 38, 0, height)
+    rightSnowImg.Size = UDim2.new(0, 48, 0, height)
 end
 
 track(mainBody:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateSnowLayout))
@@ -4647,6 +4649,8 @@ local tabCanvasBottom = 0
 local refreshTabAccess
 local tpToolButton = nil
 local normalTeleportButtons = {}
+local selectedTeleportButton = nil
+local refreshTeleportPlayersButton = nil
 
 local TAB_FEATURES = {
     Aimbot = "aimbot", Silent = "silent", ESP = "esp", Trigger = "trigger",
@@ -4791,6 +4795,17 @@ refreshTabAccess = function()
     end
     for _, actionButton in ipairs(normalTeleportButtons) do
         actionButton.Visible = hasFeatureAccess("teleport")
+    end
+    if selectedTeleportButton then
+        local canSelectTeleport = hasFeatureAccess("teleport") or hasFeatureAccess("tptoolbreno")
+        selectedTeleportButton.Visible = canSelectTeleport
+        selectedTeleportButton.Active = canSelectTeleport
+        selectedTeleportButton.AutoButtonColor = canSelectTeleport
+    end
+    if refreshTeleportPlayersButton then
+        local canSeeTeleportTab = hasFeatureAccess("teleport") or hasFeatureAccess("tptoolbreno")
+        refreshTeleportPlayersButton.Visible = canSeeTeleportTab
+        refreshTeleportPlayersButton.Active = canSeeTeleportTab
     end
 
     if currentTab and not tabAllowed(currentTab.name) then currentTab = nil end
@@ -4988,7 +5003,278 @@ addSlider(armas, "Munição mantida (No Reload)", 1, 9999, 999, 50, "", function
 addButton(armas, "Clonar Tools", THEME.text, function() Weapons.cloneAll() end)
 addButton(armas, "Equipar próxima Tool", THEME.text, function() Weapons.equipNext() end)
 
-local teleport = createTab("Teleport", "box", "Teleport e TP Tool por clique.")
+local teleport = createTab("Teleport", "box", "Selecione jogadores pela prévia 3D ou use a TP Tool.")
+
+-- Seletor visual de jogadores com modelos 3D reais em ViewportFrames.
+-- Os modelos são cópias locais apenas para visualização; não alteram o personagem do alvo.
+local teleportSelector = frame(teleport, {
+    Name = "Teleport3DPlayerSelector",
+    Size = UDim2.new(1, 0, 0, 190),
+    BackgroundColor3 = THEME.card,
+    LayoutOrder = 1,
+})
+addCorner(teleportSelector, 8)
+addStroke(teleportSelector, THEME.stroke, 1, 0.25)
+label(teleportSelector, "SELECIONE UM JOGADOR  ·  PRÉVIA 3D", {
+    Position = UDim2.fromOffset(10, 7),
+    Size = UDim2.new(1, -20, 0, 18),
+    FontFace = FONT.bold,
+    TextSize = 12,
+    TextColor3 = THEME.text,
+})
+local teleportSelectionStatus = label(teleportSelector, "Carregando jogadores...", {
+    Position = UDim2.fromOffset(10, 26),
+    Size = UDim2.new(1, -20, 0, 16),
+    TextSize = 10,
+    TextColor3 = THEME.muted,
+})
+local teleportPlayerList = make("ScrollingFrame", {
+    Position = UDim2.fromOffset(8, 48),
+    Size = UDim2.new(1, -16, 0, 132),
+    BackgroundTransparency = 1,
+    BorderSizePixel = 0,
+    ScrollBarThickness = 3,
+    ScrollBarImageColor3 = THEME.accent,
+    ScrollingDirection = Enum.ScrollingDirection.X,
+    AutomaticCanvasSize = Enum.AutomaticSize.X,
+    CanvasSize = UDim2.fromOffset(0, 0),
+}, teleportSelector)
+local teleportPlayerLayout = make("UIListLayout", {
+    FillDirection = Enum.FillDirection.Horizontal,
+    SortOrder = Enum.SortOrder.LayoutOrder,
+    Padding = UDim.new(0, 7),
+}, teleportPlayerList)
+
+local selectedTeleportPlayer = nil
+local teleportPlayerCards = {}
+
+local function cloneCharacterForViewport(target)
+    local model
+    local character = target and target.Character
+    if character then
+        local originalFlags = {}
+        local okClone, result = pcall(function()
+            originalFlags[#originalFlags + 1] = { object = character, value = character.Archivable }
+            character.Archivable = true
+            for _, descendant in ipairs(character:GetDescendants()) do
+                originalFlags[#originalFlags + 1] = { object = descendant, value = descendant.Archivable }
+                descendant.Archivable = true
+            end
+            return character:Clone()
+        end)
+        for i = #originalFlags, 1, -1 do
+            local entry = originalFlags[i]
+            pcall(function()
+                if entry.object and entry.object.Parent then
+                    entry.object.Archivable = entry.value
+                end
+            end)
+        end
+        if okClone then model = result end
+    end
+
+    -- Fallback: quando o personagem ainda não replicou, monta o avatar público pelo UserId.
+    if not model and target then
+        local okModel, result = pcall(function()
+            return Players:CreateHumanoidModelFromUserIdAsync(target.UserId)
+        end)
+        if okModel then model = result end
+    end
+    return model
+end
+
+local function populateTeleportViewport(target, viewport, world, statusText)
+    task.spawn(function()
+        local model = cloneCharacterForViewport(target)
+        if not viewport.Parent or not world.Parent then
+            if model then pcall(function() model:Destroy() end) end
+            return
+        end
+        if not model then
+            statusText.Text = "Prévia indisponível"
+            return
+        end
+
+        for _, obj in ipairs(model:GetDescendants()) do
+            if obj:IsA("Script") or obj:IsA("LocalScript") then
+                obj:Destroy()
+            elseif obj:IsA("BasePart") then
+                obj.Anchored = true
+                obj.CanCollide = false
+            elseif obj:IsA("Humanoid") then
+                pcall(function() obj.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None end)
+            end
+        end
+
+        model.Parent = world
+        pcall(function() model:PivotTo(CFrame.new(0, 0, 0)) end)
+        pcall(function() RunService.Heartbeat:Wait() end)
+
+        if not viewport.Parent or not model.Parent then
+            pcall(function() model:Destroy() end)
+            return
+        end
+
+        local okBounds, boundsCFrame, boundsSize = pcall(function()
+            return model:GetBoundingBox()
+        end)
+        if not okBounds or not boundsSize then
+            statusText.Text = "Modelo sem partes visíveis"
+            return
+        end
+
+        local camera = viewport.CurrentCamera
+        if not camera then
+            camera = Instance.new("Camera")
+            camera.FieldOfView = 34
+            camera.Parent = viewport
+            viewport.CurrentCamera = camera
+        end
+        local focus = boundsCFrame.Position + Vector3.new(0, boundsSize.Y * 0.02, 0)
+        local halfHeight = math.max(boundsSize.Y * 0.5, 1.5)
+        local distance = math.max((halfHeight / math.tan(math.rad(camera.FieldOfView * 0.5))) * 1.35, 4.5)
+        camera.CFrame = CFrame.lookAt(focus + Vector3.new(0, boundsSize.Y * 0.025, -distance), focus)
+        statusText.Visible = false
+    end)
+end
+
+local function updateTeleportCardSelection()
+    for name, entry in pairs(teleportPlayerCards) do
+        local selected = name == selectedTeleportPlayer
+        if entry.stroke then
+            entry.stroke.Color = selected and THEME.accent or THEME.stroke
+            entry.stroke.Thickness = selected and 2 or 1
+        end
+        if entry.nameLabel then
+            entry.nameLabel.TextColor3 = selected and THEME.accent or THEME.text
+        end
+    end
+    local target
+    for _, candidate in ipairs(Players:GetPlayers()) do
+        if candidate.Name == selectedTeleportPlayer then target = candidate break end
+    end
+    teleportSelectionStatus.Text = target
+        and ("Selecionado: " .. target.DisplayName .. "  (@" .. target.Name .. ")")
+        or "Toque em uma prévia 3D para selecionar."
+end
+
+local function refreshTeleportPlayerCards()
+    for _, child in ipairs(teleportPlayerList:GetChildren()) do
+        if child ~= teleportPlayerLayout then child:Destroy() end
+    end
+    teleportPlayerCards = {}
+
+    local candidates = {}
+    for _, candidate in ipairs(Players:GetPlayers()) do
+        if candidate ~= LocalPlayer then
+            candidates[#candidates + 1] = candidate
+        end
+    end
+    table.sort(candidates, function(a, b)
+        return a.Name:lower() < b.Name:lower()
+    end)
+
+    if #candidates == 0 then
+        selectedTeleportPlayer = nil
+        local empty = frame(teleportPlayerList, {
+            Size = UDim2.fromOffset(112, 124),
+            BackgroundColor3 = THEME.window,
+            LayoutOrder = 1,
+        })
+        addCorner(empty, 7)
+        label(empty, "Nenhum\njogador", {
+            Size = UDim2.fromScale(1, 1),
+            TextSize = 11,
+            TextColor3 = THEME.muted,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+        })
+        updateTeleportCardSelection()
+        return
+    end
+
+    local foundSelected = false
+    for _, candidate in ipairs(candidates) do
+        if candidate.Name == selectedTeleportPlayer then foundSelected = true break end
+    end
+    if not foundSelected then selectedTeleportPlayer = candidates[1].Name end
+
+    for index, target in ipairs(candidates) do
+        local card = button(teleportPlayerList, {
+            Size = UDim2.fromOffset(104, 124),
+            BackgroundColor3 = THEME.window,
+            BackgroundTransparency = 0,
+            LayoutOrder = index,
+        })
+        addCorner(card, 7)
+        local stroke = addStroke(card, target.Name == selectedTeleportPlayer and THEME.accent or THEME.stroke, 1.5, 0.08)
+
+        local viewport = make("ViewportFrame", {
+            Position = UDim2.fromOffset(5, 5),
+            Size = UDim2.new(1, -10, 1, -27),
+            BackgroundColor3 = Color3.fromRGB(12, 17, 29),
+            BackgroundTransparency = 0,
+            BorderSizePixel = 0,
+            Ambient = Color3.fromRGB(220, 225, 238),
+            LightColor = Color3.fromRGB(255, 244, 226),
+            LightDirection = Vector3.new(-0.5, -0.8, -1),
+            Active = false,
+        }, card)
+        addCorner(viewport, 6)
+        local world = Instance.new("WorldModel")
+        world.Parent = viewport
+        local camera = Instance.new("Camera")
+        camera.FieldOfView = 34
+        camera.Parent = viewport
+        viewport.CurrentCamera = camera
+
+        local loading = label(viewport, "3D...", {
+            Size = UDim2.fromScale(1, 1),
+            TextSize = 10,
+            TextColor3 = THEME.muted,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextYAlignment = Enum.TextYAlignment.Center,
+            ZIndex = 3,
+        })
+        local nameLabel = label(card, target.DisplayName, {
+            Position = UDim2.new(0, 3, 1, -20),
+            Size = UDim2.new(1, -6, 0, 15),
+            TextSize = 9,
+            TextColor3 = target.Name == selectedTeleportPlayer and THEME.accent or THEME.text,
+            TextXAlignment = Enum.TextXAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        })
+
+        teleportPlayerCards[target.Name] = {
+            stroke = stroke,
+            nameLabel = nameLabel,
+        }
+        card.Activated:Connect(function()
+            selectedTeleportPlayer = target.Name
+            updateTeleportCardSelection()
+        end)
+        populateTeleportViewport(target, viewport, world, loading)
+    end
+
+    updateTeleportCardSelection()
+end
+
+track(Players.PlayerAdded:Connect(function()
+    task.defer(refreshTeleportPlayerCards)
+end))
+track(Players.PlayerRemoving:Connect(function(leaving)
+    if selectedTeleportPlayer == leaving.Name then selectedTeleportPlayer = nil end
+    task.defer(refreshTeleportPlayerCards)
+end))
+
+refreshTeleportPlayersButton = addButton(teleport, "Atualizar prévias 3D dos jogadores", THEME.text, refreshTeleportPlayerCards)
+selectedTeleportButton = addButton(teleport, "Teleportar para jogador selecionado", THEME.accent, function()
+    if not selectedTeleportPlayer then
+        notify("Teleport", "Selecione um jogador na prévia 3D primeiro.")
+        return
+    end
+    Move.tpPlayer(selectedTeleportPlayer)
+end)
 
 -- A TP Tool é uma Tool real, local, sem Handle. Equipada, cada toque/clique
 -- usa o ponto indicado pelo mouse (também funciona com toque em dispositivos móveis).
@@ -5034,7 +5320,7 @@ local function giveTPTool()
     notify("TP Tool", "Adicionada à mochila. Equipe e toque/clique onde deseja ir.")
 end
 
-tpToolButton = addButton(teleport, "Receber TP Tool · tptoolbreno", THEME.text, giveTPTool)
+tpToolButton = addButton(teleport, "Receber TP Tool · key autorizada", THEME.text, giveTPTool)
 normalTeleportButtons[#normalTeleportButtons + 1] = addButton(teleport, "2 · Teleportar ao mais próximo", THEME.text, function()
     Move.tpNearest()
 end)
@@ -5050,6 +5336,7 @@ end)
 normalTeleportButtons[#normalTeleportButtons + 1] = addButton(teleport, "5 · Voltar à posição salva", THEME.text, function()
     Move.tpSaved()
 end)
+refreshTeleportPlayerCards()
 
 local temas = createTab("Temas", "gear", "Identidade Sousa Mods, cores e seleção de skins.")
 local creatorCard = frame(temas, {
