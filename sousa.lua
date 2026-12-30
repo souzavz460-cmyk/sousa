@@ -1,12 +1,12 @@
 --[[
-    SOUSA MODS v1.18.4  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
+    SOUSA MODS v1.18.5  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
     Versão sem Aimbot. ESP, HUD e avisos trazidos da versão completa.
 ]]
- 
+
 local genv = (type(getgenv) == "function" and getgenv()) or _G
- 
+
 local function main()
- 
+
 local Players           = game:GetService("Players")
 local RunService        = game:GetService("RunService")
 local UserInputService  = game:GetService("UserInputService")
@@ -15,29 +15,59 @@ local Workspace         = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local HttpService       = game:GetService("HttpService")
 local Lighting          = game:GetService("Lighting")
- 
+
 local LocalPlayer = Players.LocalPlayer
 if not LocalPlayer then
     Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
     LocalPlayer = Players.LocalPlayer
 end
- 
-local VERSION = "1.18.4"
+
+local VERSION = "1.18.5"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
 local function isFn(f) return type(f) == "function" end
+
 local function clamp(v, lo, hi)
     if v < lo then return lo elseif v > hi then return hi end
     return v
 end
- 
+
 local Toast = {}
 local function notify(title, msg)
     print(string.format("[%s] %s: %s", BRAND, tostring(title), tostring(msg or "")))
     if Toast.show then pcall(Toast.show, title, msg) end
 end
- 
+
+-- Acesso por função, liberado somente depois da validação da licença.
+-- Keys antigas sem "permissions" mantêm as funções comuns; TP Tool sempre exige liberação explícita.
+local FeatureAccess = { active = false, permissions = nil }
+local function hasFeatureAccess(feature)
+    if not FeatureAccess.active then return false end
+    local permissions = FeatureAccess.permissions
+
+    -- TP Tool é exclusiva: precisa estar marcada explicitamente como true
+    -- no registro da key. Não herda acesso completo nem wildcard legado.
+    if feature == "tptoolbreno" then
+        return type(permissions) == "table" and permissions.tptoolbreno == true
+    end
+
+    -- Compatibilidade das keys antigas: se não houver objeto de permissões,
+    -- as funções comuns continuam liberadas.
+    if type(permissions) ~= "table" then return true end
+    if permissions["*"] == true or permissions[feature] == true then return true end
+    for _, value in ipairs(permissions) do
+        if tostring(value) == feature then return true end
+    end
+    return false
+end
+
+local function requireFeatureAccess(feature, label)
+    if hasFeatureAccess(feature) then return true end
+    notify("Acesso restrito", (label or feature) .. " não está liberado nesta key.")
+    return false
+end
+
 -- ============================================================
 -- Capacidades do executor (tudo opcional, nada é assumido)
 -- ============================================================
@@ -58,7 +88,7 @@ Cap.canHook = Cap.hook or Cap.rawhook
 Cap.setFpsCap = isFn(setfpscap)
 Cap.getFpsCap = isFn(getfpscap)
 local wrapC = (Cap.newcclosure and newcclosure) or function(f) return f end
- 
+
 local FPSControl = { original = nil, changed = false, mode = "off" }
 if Cap.getFpsCap then
     local ok, value = pcall(getfpscap)
@@ -66,7 +96,7 @@ if Cap.getFpsCap then
         FPSControl.original = value
     end
 end
- 
+
 -- setfpscap define um teto alto; a taxa real continua limitada pelo aparelho.
 function FPSControl.setMode(mode)
     if not Cap.setFpsCap then
@@ -89,7 +119,7 @@ function FPSControl.setMode(mode)
     FPSControl.changed = mode ~= "off"
     return true, target
 end
- 
+
 function FPSControl.restore()
     if FPSControl.changed and Cap.setFpsCap then
         pcall(setfpscap, FPSControl.original or 60)
@@ -97,7 +127,7 @@ function FPSControl.restore()
         FPSControl.mode = "off"
     end
 end
- 
+
 -- ============================================================
 -- Janitor (tudo que precisa ser desfeito no Unload)
 -- ============================================================
@@ -124,7 +154,7 @@ function Janitor.clean()
         end
     end
 end
- 
+
 local errLast = {}
 local function safe(tag, fn, ...)
     local ok, e = pcall(fn, ...)
@@ -137,7 +167,7 @@ local function safe(tag, fn, ...)
     end
     return ok
 end
- 
+
 -- ============================================================
 -- Configuração
 -- ============================================================
@@ -176,7 +206,7 @@ local DEFAULTS = {
 }
 local CFG = {}
 for k, v in pairs(DEFAULTS) do CFG[k] = v end
- 
+
 -- Referência estática usada para restaurar a cor ao sair do RGB.
 local RGBTheme = {
     enabled = false,
@@ -186,7 +216,7 @@ local RGBTheme = {
     accumulator = 0,
 }
 local setRGBTheme
- 
+
 local ScreenStretch = { enabled = false, states = setmetatable({}, { __mode = "k" }) }
 function ScreenStretch.apply()
     if not ScreenStretch.enabled then return false end
@@ -226,7 +256,7 @@ Janitor.connect(Workspace:GetPropertyChangedSignal("CurrentCamera"), function()
         ScreenStretch.apply()
     end
 end)
- 
+
 -- ============================================================
 -- Helpers compartilhados
 -- ============================================================
@@ -238,12 +268,12 @@ local function inputMatches(input, name)
     end
     return t.Name == name
 end
- 
+
 local function equippedTool()
     local c = LocalPlayer.Character
     return c and c:FindFirstChildOfClass("Tool")
 end
- 
+
 local function findCharacterRoot(char)
     local candidates = {}
     local function add(part)
@@ -261,7 +291,7 @@ local function findCharacterRoot(char)
     local ok, part = pcall(function() return char:FindFirstChildWhichIsA("BasePart", true) end)
     return (ok and part) or nil
 end
- 
+
 local function charParts(plr)
     local char = plr and plr.Character
     if not char or not char:IsA("Model") then return nil end
@@ -271,14 +301,14 @@ local function charParts(plr)
     if not root then return nil end
     return char, hum, root
 end
- 
+
 local function isTeammate(plr)
     if plr == LocalPlayer then return true end
     local mine, theirs = LocalPlayer.Team, plr.Team
     if mine == nil or theirs == nil then return false end
     return mine == theirs
 end
- 
+
 local friendCache = {}
 local function isFriend(plr)
     local c = friendCache[plr.UserId]
@@ -292,7 +322,7 @@ local function isFriend(plr)
     end
     return c
 end
- 
+
 local function targetParts(plr)
     if plr == LocalPlayer then return nil end
     local char, hum, root = charParts(plr)
@@ -302,12 +332,12 @@ local function targetParts(plr)
     if CFG.tgtIgnoreFriends and isFriend(plr) then return nil end
     return char, hum, root
 end
- 
+
 local function pathOf(inst)
     local ok, p = pcall(function() return inst:GetFullName() end)
     return ok and p or tostring(inst)
 end
- 
+
 local Diag = {}
 function Diag.lineFor(plr)
     local cam = Workspace.CurrentCamera
@@ -334,8 +364,9 @@ function Diag.lineFor(plr)
         yn(team), yn(friend), yn(ff), espOk and "mostra" or "ESCONDE", silentOk and "mira" or "IGNORA"
     ), espOk, silentOk
 end
- 
+
 function Diag.report()
+    if not requireFeatureAccess("scanner", "Diagnóstico") then return end
     local list = Players:GetPlayers()
     local lines, hidden = {}, 0
     for i = 1, #list do
@@ -358,7 +389,7 @@ function Diag.report()
     end
     notify("Diagnóstico (F9 pro detalhe)", #lines .. " jogador(es) listado(s), " .. hidden .. " com algum filtro ativo.")
 end
- 
+
 -- ============================================================
 -- Limpeza de uma sessão anterior
 -- ============================================================
@@ -377,7 +408,7 @@ do
         genv[g] = nil
     end
 end
- 
+
 -- ============================================================
 -- Seleção de alvo (compartilhada por Silent e Triggerbot)
 -- ============================================================
@@ -388,10 +419,10 @@ do
     if not okf then pcall(function() rayParams.FilterType = Enum.RaycastFilterType.Blacklist end) end
     rayParams.IgnoreWater = true
     Targeting.rayParams = rayParams
- 
+
     local visCache = setmetatable({}, { __mode = "k" })
     local CLOSEST_SET = { "Head", "Chest", "Root" }
- 
+
     function Targeting.ignoreList()
         local ig = {}
         local c = LocalPlayer.Character
@@ -400,7 +431,7 @@ do
         if cam then ig[#ig + 1] = cam end
         return ig
     end
- 
+
     function Targeting.center(mode)
         if mode == "Mouse" and UserInputService.MouseEnabled then
             return UserInputService:GetMouseLocation()
@@ -409,7 +440,7 @@ do
         local vs = (cam and cam.ViewportSize) or Vector2.new(800, 450)
         return Vector2.new(vs.X * 0.5, vs.Y * 0.5)
     end
- 
+
     -- GetMouseLocation retorna coordenadas de tela; o centro da câmera usa viewport.
     function Targeting.rayFromCenter(cam, mode)
         local center = Targeting.center(mode)
@@ -418,7 +449,7 @@ do
         end
         return cam:ViewportPointToRay(center.X, center.Y)
     end
- 
+
     local function firstBasePart(char, names)
         for i = 1, #names do
             local p = char:FindFirstChild(names[i], true)
@@ -426,12 +457,12 @@ do
         end
         return nil
     end
- 
+
     function Targeting.pointOf(char, which)
         local head = firstBasePart(char, { "Head" })
         local torso = firstBasePart(char, { "UpperTorso", "Torso", "LowerTorso" })
         local root = findCharacterRoot(char)
- 
+
         if which == "Head" then
             local p = head or torso or root
             if p then return p.Position, p end
@@ -454,7 +485,7 @@ do
         if fallback then return fallback.Position, fallback end
         return nil
     end
- 
+
     local function closestPoint(char, cam, center)
         local bestPos, bestPart, bestD = nil, nil, math.huge
         for i = 1, #CLOSEST_SET do
@@ -470,7 +501,7 @@ do
         end
         return bestPos, bestPart
     end
- 
+
     function Targeting.visible(origin, pos, char)
         local now = os.clock()
         local c = visCache[char]
@@ -500,7 +531,7 @@ do
         visCache[char] = { t = now, v = result, origin = origin, pos = pos }
         return result
     end
- 
+
     function Targeting.pick(o)
         local cam = Workspace.CurrentCamera
         if not cam then return nil end
@@ -508,13 +539,13 @@ do
         local camPos = cam.CFrame.Position
         local cands = {}
         local list = Players:GetPlayers()
- 
+
         for i = 1, #list do
             local plr = list[i]
             local okCandidate, candidate = pcall(function()
                 local char, hum, root = targetParts(plr)
                 if not char then return nil end
- 
+
                 local sticky = (o.sticky ~= nil and o.sticky == plr)
                 local fov = sticky and (o.fov * 1.35) or o.fov
                 local pos, part
@@ -524,11 +555,11 @@ do
                     pos, part = Targeting.pointOf(char, o.part)
                 end
                 if not pos or not part then return nil end
- 
+
                 if o.predict and o.predict > 0 then
                     pos = pos + part.AssemblyLinearVelocity * o.predict
                 end
- 
+
                 local sp = cam:WorldToViewportPoint(pos)
                 if sp.Z <= 0 then return nil end
                 local dx, dy = sp.X - center.X, sp.Y - center.Y
@@ -536,13 +567,13 @@ do
                 local dist = (root.Position - camPos).Magnitude
                 local withinMax = (o.maxDist == nil) or (o.maxDist <= 0) or (dist <= o.maxDist)
                 if d2 > fov or not withinMax then return nil end
- 
+
                 local score
                 if o.priority == "Distance" then score = dist
                 elseif o.priority == "Health" then score = hum.Health
                 else score = d2 end
                 if sticky then score = score - 1e9 end
- 
+
                 return {
                     player = plr, char = char, hum = hum, root = root, pos = pos, part = part,
                     d2 = d2, dist = dist, score = score, screen = Vector2.new(sp.X, sp.Y),
@@ -552,7 +583,7 @@ do
                 cands[#cands + 1] = candidate
             end
         end
- 
+
         if #cands == 0 then return nil end
         table.sort(cands, function(a, b) return a.score < b.score end)
         for i = 1, #cands do
@@ -563,7 +594,7 @@ do
         end
         return nil
     end
- 
+
     function Targeting.enemyOfInstance(inst)
         -- Alguns jogos colocam a peça atingida dentro de Models auxiliares.
         -- Sobe a hierarquia até encontrar o Model que realmente pertence ao Player.
@@ -582,7 +613,7 @@ do
         return nil
     end
 end
- 
+
 -- ============================================================
 -- Triggerbot, Anti-recoil, NoReload, Munição infinita e Caça automática
 -- ============================================================
@@ -591,7 +622,7 @@ local NoRecoil = { lastFireTime = 0, basePitch = nil }
 function NoRecoil.onFire()
     NoRecoil.lastFireTime = os.clock()
 end
- 
+
 function Trig.getVim()
     if not Trig.vimTried then
         Trig.vimTried = true
@@ -600,7 +631,7 @@ function Trig.getVim()
     end
     return Trig.vim
 end
- 
+
 local function triggerClickPosition()
     if CFG.fovCenter == "Mouse" and UserInputService.MouseEnabled then
         return UserInputService:GetMouseLocation()
@@ -610,10 +641,10 @@ local function triggerClickPosition()
     local inset = GuiService:GetGuiInset()
     return Vector2.new(viewport.X * 0.5 + inset.X, viewport.Y * 0.5 + inset.Y)
 end
- 
+
 function Trig.fire()
     local fired = false
- 
+
     if CFG.trigMethod == "Tool" then
         local tool = equippedTool()
         if tool and tool.Enabled then
@@ -621,14 +652,14 @@ function Trig.fire()
             fired = ok
         end
     end
- 
+
     -- mouse1click atua no cursor real; só serve quando o alvo é o próprio mouse.
     if not fired and Cap.mouse1click
         and CFG.fovCenter == "Mouse" and UserInputService.MouseEnabled then
         local ok = pcall(mouse1click)
         fired = ok
     end
- 
+
     -- Último fallback para executores que expõem VirtualInputManager.
     if not fired then
         local vim = Trig.getVim()
@@ -645,44 +676,49 @@ function Trig.fire()
             end
         end
     end
- 
+
     if fired then NoRecoil.onFire() end
     return fired
 end
- 
+
 function Trig.step()
+    if not hasFeatureAccess("trigger") then
+        CFG.trigEnabled = false
+        Trig.since, Trig.target = nil, nil
+        return
+    end
     if not CFG.trigEnabled then
         Trig.since, Trig.target = nil, nil
         return
     end
- 
+
     if CFG.trigToolOnly and not equippedTool() then
         Trig.since, Trig.target = nil, nil
         return
     end
- 
+
     local cam = Workspace.CurrentCamera
     if not cam then
         Trig.since, Trig.target = nil, nil
         return
     end
- 
+
     -- Mouse usa ScreenPointToRay; centro da tela usa ViewportPointToRay.
     local ray = Targeting.rayFromCenter(cam, CFG.fovCenter)
     local params = Targeting.rayParams
     local ignore = Targeting.ignoreList()
     local maxDist = clamp(tonumber(CFG.trigMaxDist) or 600, 1, 100000)
     local hit
- 
+
     -- Ignora efeitos/peças invisíveis ou sem colisão antes de avaliar o alvo.
     for _ = 1, 16 do
         params.FilterDescendantsInstances = ignore
         hit = Workspace:Raycast(ray.Origin, ray.Direction * maxDist, params)
         if not hit then break end
- 
+
         local hitPlayer = Targeting.enemyOfInstance(hit.Instance)
         if hitPlayer then break end
- 
+
         local okSkip, shouldSkip = pcall(function()
             return hit.Instance.Transparency >= 0.95 or not hit.Instance.CanCollide
         end)
@@ -690,13 +726,13 @@ function Trig.step()
         ignore[#ignore + 1] = hit.Instance
         hit = nil
     end
- 
+
     local plr = hit and Targeting.enemyOfInstance(hit.Instance)
     if not plr then
         Trig.since, Trig.target = nil, nil
         return
     end
- 
+
     local now = os.clock()
     if Trig.target ~= plr then
         Trig.target = plr
@@ -704,7 +740,7 @@ function Trig.step()
     elseif not Trig.since then
         Trig.since = now
     end
- 
+
     local delayRequired = math.max(tonumber(CFG.trigDelay) or 0, 0)
     local rate = math.max(tonumber(CFG.trigRate) or 8, 1)
     if now - Trig.since >= delayRequired and now - Trig.last >= 1 / rate then
@@ -712,8 +748,12 @@ function Trig.step()
         Trig.fire()
     end
 end
- 
+
 function NoRecoil.step(dt)
+    if not hasFeatureAccess("weapons") then
+        NoRecoil.basePitch = nil
+        return
+    end
     local cam = Workspace.CurrentCamera
     if not CFG.noRecoilEnabled or not cam then
         NoRecoil.basePitch = nil
@@ -738,19 +778,20 @@ function NoRecoil.step(dt)
     local newLook = flat * math.cos(correctedPitch) + Vector3.new(0, math.sin(correctedPitch), 0)
     pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, cam.CFrame.Position + newLook) end)
 end
- 
+
 local InfAmmo = { lastScan = 0, lastTool = nil, objects = {} }
 local AMMO_VALUE_NAMES = {
     ammo = true, bullets = true, clip = true, currentammo = true,
     ammoinclip = true, magazine = true, magammo = true, clipammo = true,
     rounds = true, loadedammo = true, currentclip = true, ammocount = true,
 }
- 
+
 local function isAmmoCounter(name)
     return AMMO_VALUE_NAMES[string.lower(tostring(name or ""))] == true
 end
- 
+
 function InfAmmo.step()
+    if not hasFeatureAccess("weapons") then return end
     if not CFG.infiniteAmmoEnabled and not CFG.noReloadEnabled then return end
     local tool = equippedTool()
     if not tool then
@@ -758,12 +799,12 @@ function InfAmmo.step()
         InfAmmo.objects = {}
         return
     end
- 
+
     local target = CFG.noReloadEnabled
         and (tonumber(CFG.noReloadValue) or 999)
         or (tonumber(CFG.infiniteAmmoValue) or 999)
     target = clamp(target, 1, 1000000)
- 
+
     -- Atualiza a lista em intervalos curtos para capturar valores aninhados
     -- sem percorrer toda a árvore da Tool em cada frame.
     local now = os.clock()
@@ -776,7 +817,7 @@ function InfAmmo.step()
             InfAmmo.objects[#InfAmmo.objects + 1] = descendants[i]
         end
     end
- 
+
     local objects = InfAmmo.objects
     for i = 1, #objects do
         local obj = objects[i]
@@ -785,7 +826,7 @@ function InfAmmo.step()
             and obj.Value < target then
             pcall(function() obj.Value = target end)
         end
- 
+
         -- Alguns sistemas guardam a munição como Attribute em vez de ValueBase.
         local okAttrs, attrs = pcall(function() return obj:GetAttributes() end)
         if okAttrs then
@@ -797,10 +838,10 @@ function InfAmmo.step()
         end
     end
 end
- 
+
 local Hunt = { enabled = false, list = {}, idx = 0, current = nil, since = 0, lastListRefresh = 0,
                savedSilent = nil, savedTrig = nil }
- 
+
 function Hunt.setToggle(flag, value)
     CFG[flag] = value
     if flag == "silentEnabled" and value then
@@ -809,7 +850,7 @@ function Hunt.setToggle(flag, value)
         end)
     end
 end
- 
+
 function Hunt.start()
     if Hunt.enabled then return end
     Hunt.enabled = true
@@ -818,7 +859,7 @@ function Hunt.start()
     Hunt.setToggle("trigEnabled", true)
     Hunt.idx, Hunt.current, Hunt.since = 0, nil, 0
 end
- 
+
 function Hunt.stop(restore)
     if not Hunt.enabled then return end
     Hunt.enabled = false
@@ -829,7 +870,7 @@ function Hunt.stop(restore)
     end
     Hunt.savedSilent, Hunt.savedTrig = nil, nil
 end
- 
+
 function Hunt.refreshList()
     local list, players = {}, Players:GetPlayers()
     for i = 1, #players do
@@ -838,7 +879,7 @@ function Hunt.refreshList()
     Hunt.list = list
     Hunt.lastListRefresh = os.clock()
 end
- 
+
 function Hunt.advance()
     if os.clock() - Hunt.lastListRefresh > 1 then Hunt.refreshList() end
     if #Hunt.list == 0 then
@@ -849,8 +890,13 @@ function Hunt.advance()
     Hunt.current = Hunt.list[Hunt.idx]
     Hunt.since = os.clock()
 end
- 
+
 function Hunt.step()
+    if not hasFeatureAccess("trigger") then
+        CFG.huntEnabled = false
+        if Hunt.enabled then Hunt.stop(true) end
+        return
+    end
     if not CFG.huntEnabled then
         if Hunt.enabled then Hunt.stop(true) end
         return
@@ -858,13 +904,13 @@ function Hunt.step()
     if not Hunt.enabled then Hunt.start() end
     local _, _, myRoot = charParts(LocalPlayer)
     if not myRoot then return end
- 
+
     local curValid = Hunt.current and targetParts(Hunt.current)
     if not curValid or (os.clock() - Hunt.since) >= math.max(CFG.huntDelay, 0.5) then
         Hunt.advance()
     end
     if not Hunt.current then return end
- 
+
     local char, _, tRoot = targetParts(Hunt.current)
     if not tRoot then
         Hunt.advance()
@@ -872,7 +918,7 @@ function Hunt.step()
     end
     local headPart = char:FindFirstChild("Head")
     local lookAt = headPart and headPart.Position or (tRoot.Position + Vector3.new(0, 2, 0))
- 
+
     local dist = clamp(CFG.huntDistance, 3, 30)
     local desired = tRoot.CFrame * CFrame.new(0, 0, dist)
     if (myRoot.Position - desired.Position).Magnitude > dist + 4 then
@@ -883,7 +929,7 @@ function Hunt.step()
         pcall(function() cam.CFrame = CFrame.lookAt(cam.CFrame.Position, lookAt) end)
     end
 end
- 
+
 -- ============================================================
 -- Scanner de remotes, "Aprender remote" e Silent Aim
 -- ============================================================
@@ -897,11 +943,11 @@ local Hooks = {
     ncInstalled = false, idxInstalled = false, funcInstalled = false,
     funcFireInstalled = false, funcInvokeInstalled = false, funcRayInstalled = false,
 }
- 
+
 local function newStat(remote)
     return { remote = remote, count = 0, posHits = 0, strHits = 0, instHits = 0, strings = {} }
 end
- 
+
 function Scan.record(remote, args)
     local s = Scan.stats[remote]
     if not s then
@@ -937,7 +983,7 @@ function Scan.record(remote, args)
         end
     end
 end
- 
+
 function Scan.classify(s)
     local n = s.count
     if n < 1 then return "-" end
@@ -945,8 +991,9 @@ function Scan.classify(s)
     if s.strHits / n > 0.6 then return "EQUIP?" end
     return "-"
 end
- 
+
 function Scan.refreshAll(done)
+    if not requireFeatureAccess("scanner", "Scanner") then return end
     task.spawn(function()
         local ok, desc = pcall(function() return game:GetDescendants() end)
         if ok then
@@ -966,8 +1013,9 @@ function Scan.refreshAll(done)
         if done then pcall(done) end
     end)
 end
- 
+
 function Scan.startLearn(kind)
+    if not requireFeatureAccess("scanner", "Scanner") then return end
     if Scan.learn then
         notify("Aprender", "Já existe um aprendizado em andamento.")
         return
@@ -994,8 +1042,12 @@ function Scan.startLearn(kind)
         task.delay(6, function() Scan.finishLearn(L) end)
     end)
 end
- 
+
 function Scan.finishLearn(L)
+    if not hasFeatureAccess("scanner") then
+        Scan.learn = nil
+        return
+    end
     if Scan.learn ~= L then return end
     Scan.learn = nil
     local best, bestN = nil, 0
@@ -1010,8 +1062,9 @@ function Scan.finishLearn(L)
             "Nenhum remote novo apareceu. O jogo pode usar Raycast/Mouse (já cobertos) ou tente de novo.")
     end
 end
- 
+
 function Silent.apply()
+    if not hasFeatureAccess("silent") then return false end
     if not CFG.silentEnabled or not Silent.target then return false end
     local hc = CFG.silentHitChance
     if hc < 100 then
@@ -1024,7 +1077,7 @@ function Silent.apply()
     end
     return true
 end
- 
+
 function Silent.redirect(origin, dir)
     local tgt = Silent.target
     if not tgt then return nil end
@@ -1035,8 +1088,13 @@ function Silent.redirect(origin, dir)
     if to.Magnitude < 0.01 then return nil end
     return to.Unit * mag
 end
- 
+
 function Silent.step()
+    if not hasFeatureAccess("silent") then
+        CFG.silentEnabled = false
+        Silent.target = nil
+        return
+    end
     local cam = Workspace.CurrentCamera
     if cam then Silent.camPos = cam.CFrame.Position end
     local _, _, root = charParts(LocalPlayer)
@@ -1050,11 +1108,11 @@ function Silent.step()
         predict = CFG.silentPredict, sticky = nil, priority = "Crosshair", maxDist = CFG.tgtMaxDist,
     })
 end
- 
+
 local function nearPlayer(v)
     return (v - Silent.camPos).Magnitude < 60 or (v - Silent.rootPos).Magnitude < 60
 end
- 
+
 local function rewriteRemote(args)
     local tgt = Silent.target
     if not tgt then return nil end
@@ -1113,11 +1171,11 @@ local function rewriteRemote(args)
     end
     return out
 end
- 
+
 local function setNC(m)
     if Cap.setnamecallmethod then setnamecallmethod(m) end
 end
- 
+
 function Hooks.ensureNamecall()
     if Hooks.ncInstalled then return true end
     if not Cap.canHook then return false end
@@ -1125,10 +1183,10 @@ function Hooks.ensureNamecall()
     local function hook(self, ...)
         local method = getnamecallmethod()
         if Env.dead or checkcaller() then return old(self, ...) end
- 
+
         if method == "FireServer" or method == "InvokeServer" then
             local args = pack(...)
-            if Scan.capture or Scan.learn then
+            if hasFeatureAccess("scanner") and (Scan.capture or Scan.learn) then
                 Scan.record(self, args)
                 if Scan.capture and CFG.scannerLog then
                     local remote = self
@@ -1170,7 +1228,7 @@ function Hooks.ensureNamecall()
         setNC(method)
         return old(self, ...)
     end
- 
+
     if Cap.hook then
         local ok, res = pcall(hookmetamethod, game, "__namecall", wrapC(hook))
         if ok and res then old = res end
@@ -1191,7 +1249,7 @@ function Hooks.ensureNamecall()
     notify("Hook falhou", "Não consegui hookar __namecall neste executor.")
     return false
 end
- 
+
 function Hooks.ensureIndex()
     if Hooks.idxInstalled then return true end
     if not Cap.hook then return false end
@@ -1214,11 +1272,11 @@ function Hooks.ensureIndex()
     end
     return Hooks.idxInstalled
 end
- 
+
 function Hooks.ensureFunctionHooks()
     if Hooks.funcInstalled then return true end
     if not (Cap.hookfunc and Cap.checkcaller) then return false end
- 
+
     local reTmp = Instance.new("RemoteEvent")
     local rfTmp = Instance.new("RemoteFunction")
     local ok, err = pcall(function()
@@ -1238,7 +1296,7 @@ function Hooks.ensureFunctionHooks()
             if type(oldFire) ~= "function" then error("hookfunction FireServer não retornou a função original") end
             Hooks.funcFireInstalled = true
         end
- 
+
         if not Hooks.funcInvokeInstalled then
             local oldInvoke
             local function invokeWrap(self, ...)
@@ -1255,7 +1313,7 @@ function Hooks.ensureFunctionHooks()
             if type(oldInvoke) ~= "function" then error("hookfunction InvokeServer não retornou a função original") end
             Hooks.funcInvokeInstalled = true
         end
- 
+
         if not Hooks.funcRayInstalled then
             local oldRay
             local function rayWrap(self, origin, direction, params)
@@ -1275,17 +1333,17 @@ function Hooks.ensureFunctionHooks()
     end)
     pcall(function() reTmp:Destroy() end)
     pcall(function() rfTmp:Destroy() end)
- 
+
     Hooks.funcInstalled = ok and Hooks.funcFireInstalled and Hooks.funcInvokeInstalled and Hooks.funcRayInstalled
     if not Hooks.funcInstalled then
         notify("Silent (Função)", "Falha ao instalar hookfunction: " .. tostring(err))
     end
     return Hooks.funcInstalled
 end
- 
+
 function Silent.refreshHooks()
     if not CFG.silentEnabled then return end
- 
+
     if CFG.silentHookMethod == "Namecall" then
         if not Cap.canHook then
             notify("Silent (Namecall)", "Este executor não expõe hookmetamethod/getnamecallmethod/checkcaller.")
@@ -1299,7 +1357,7 @@ function Silent.refreshHooks()
             Hooks.ensureFunctionHooks()
         end
     end
- 
+
     if CFG.silentMouse then
         if not Cap.hook then
             notify("Silent (Mouse)", "Mouse.Hit/Target requer hookmetamethod (__index).")
@@ -1308,7 +1366,7 @@ function Silent.refreshHooks()
         end
     end
 end
- 
+
 function Silent.onEnabled()
     Silent.refreshHooks()
     if CFG.silentEnabled and CFG.silentRemote and not Silent.fireRemote
@@ -1317,9 +1375,9 @@ function Silent.onEnabled()
         Scan.startLearn("fire")
     end
 end
- 
+
 pcall(function() Silent.mouse = LocalPlayer:GetMouse() end)
- 
+
 -- ============================================================
 -- Visuais: ESP, FOV/marcador do Silent, HUD e avisos (versão completa)
 -- ============================================================
@@ -1333,7 +1391,7 @@ local C = {
 }
 local UI = { accent = CFG.uiAccentColor or Color3.fromRGB(240, 52, 10), toastN = 0 }
 local function onAccent(fn) fn(UI.accent) end
- 
+
 -- A ESP não reutiliza os filtros de alvo do Silent. Personagens customizados
 -- podem ser desenhados mesmo quando não têm HumanoidRootPart convencional.
 local function espParts(plr)
@@ -1341,7 +1399,7 @@ local function espParts(plr)
     if not char or not char:IsA("Model") or not char.Parent then return nil end
     local hum = char:FindFirstChildOfClass("Humanoid") or char:FindFirstChildWhichIsA("Humanoid", true)
     if hum and hum.Health <= 0 then return nil end
- 
+
     -- A ESP prefere partes centrais conhecidas. PrimaryPart pode ser uma peça
     -- auxiliar/customizada enorme e deslocada, causando caixas inconsistentes.
     local rootNames = { "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso", "Head" }
@@ -1363,12 +1421,12 @@ local function espParts(plr)
     if not root then return nil end
     return char, hum, root
 end
- 
+
 local function colorHex(c)
     return string.format("#%02x%02x%02x",
         math.floor(c.R * 255 + 0.5), math.floor(c.G * 255 + 0.5), math.floor(c.B * 255 + 0.5))
 end
- 
+
 local function mk(class, props, parent)
     local o = Instance.new(class)
     if props then
@@ -1433,7 +1491,7 @@ function Toast.show(title, msg, dur)
         if toast and toast.Parent then toast:Destroy() end
     end)
 end
- 
+
 function UI.init()
     local parent = LocalPlayer:WaitForChild("PlayerGui")
     local function gui(name, order)
@@ -1446,12 +1504,12 @@ function UI.init()
     UI.overlay = gui("SousaModsOverlay", 40)
     UI.gui = gui("SousaModsHud", 45)
     local toastGui = gui("SousaModsToasts", 60)
- 
+
     -- notificações
     UI.toasts = mk("Frame", { Name = "Toasts", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -12, 0, 10),
                               Size = UDim2.new(0, 260, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1 }, toastGui)
     vlist(UI.toasts, 6)
- 
+
     -- HUD (faixa de status no topo)
     UI.hud = mk("Frame", { Name = "HUD", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6),
                            Size = UDim2.fromOffset(0, 24), AutomaticSize = Enum.AutomaticSize.X,
@@ -1463,9 +1521,9 @@ function UI.init()
                                  TextSize = 12, Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Center })
     UI.hud.Visible = CFG.hud
 end
- 
+
 local Overlay = {}
- 
+
 function Overlay.build()
     local function circle(color)
         local f = mk("Frame", { Name = "Fov", AnchorPoint = Vector2.new(0.5, 0.5), BackgroundTransparency = 1,
@@ -1483,7 +1541,7 @@ function Overlay.build()
     Overlay.silentCircle, Overlay.silentStroke = circle(Color3.fromRGB(255, 120, 120))
     Overlay.silentDot = dot(Color3.fromRGB(255, 90, 90))
 end
- 
+
 -- Silent é definido depois; Overlay.update lê Silent.target por referência tardia
 function Overlay.update()
     local center = Targeting.center(CFG.fovCenter)
@@ -1508,7 +1566,7 @@ function Overlay.update()
     end
 end
 Overlay.silentTarget = function() return Silent.target end
- 
+
 local ESP = { objs = {}, active = false }
 do
     local R15 = {
@@ -1523,7 +1581,7 @@ do
         { "Torso", "Left Leg" }, { "Torso", "Right Leg" },
     }
     local BLACK = Color3.fromRGB(0, 0, 0)
- 
+
     local function frame(parent)
         local f = Instance.new("Frame")
         f.BorderSizePixel = 0
@@ -1532,7 +1590,7 @@ do
         f.Parent = parent
         return f
     end
- 
+
     local function label(parent, anchorY)
         return mk("TextLabel", {
             BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = 13, TextColor3 = Color3.fromRGB(255, 255, 255),
@@ -1540,7 +1598,7 @@ do
             AnchorPoint = Vector2.new(0.5, anchorY), Visible = false, Text = "",
         }, parent)
     end
- 
+
     local function setLine(f, ax, ay, bx, by, th)
         local dx, dy = bx - ax, by - ay
         f.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), th)
@@ -1548,14 +1606,14 @@ do
         f.Rotation = math.deg(math.atan2(dy, dx))
         f.Visible = true
     end
- 
+
     local function put(f, px, py, sx, sy, color)
         f.Position = UDim2.fromOffset(px, py)
         f.Size = UDim2.fromOffset(sx, sy)
         f.BackgroundColor3 = color
         f.Visible = true
     end
- 
+
     local function create(plr)
         local o = { plr = plr, char = nil, shown = false, corners = nil, bones = nil, hl = nil, missingSince = nil, errorSince = nil }
         o.shadow = frame(UI.overlay)
@@ -1574,7 +1632,7 @@ do
         o.tracer.AnchorPoint = Vector2.new(0.5, 0.5)
         return o
     end
- 
+
     local function hide(o)
         if not o.shown then return end
         o.shown = false
@@ -1589,14 +1647,14 @@ do
         if o.bones then for i = 1, #o.bones do o.bones[i].Visible = false end end
         if o.hl then o.hl.Enabled = false end
     end
- 
+
     local BODY_NAMES = {
         "HumanoidRootPart", "Head", "UpperTorso", "LowerTorso", "Torso",
         "LeftUpperArm", "LeftLowerArm", "LeftHand", "RightUpperArm", "RightLowerArm", "RightHand",
         "LeftUpperLeg", "LeftLowerLeg", "LeftFoot", "RightUpperLeg", "RightLowerLeg", "RightFoot",
         "Left Arm", "Right Arm", "Left Leg", "Right Leg",
     }
- 
+
     local function isBodyPart(part, char)
         if not part or not part:IsA("BasePart") then return false end
         local ancestor = part.Parent
@@ -1606,35 +1664,35 @@ do
         end
         return ancestor == char
     end
- 
+
     local function screenBounds(char, hum, root, cam)
         local viewport = cam.ViewportSize
         if viewport.X <= 1 or viewport.Y <= 1 then return nil, "viewport" end
- 
+
         -- Project one stable anchor. Projecting all eight corners of animated limbs
         -- makes the box jump when individual corners cross the near-camera plane.
         local rootPoint = cam:WorldToViewportPoint(root.Position)
         if rootPoint.Z <= 0.05 then return nil, "behind" end
- 
+
         local function bodyPart(name)
             local part = char:FindFirstChild(name, true)
             if part and isBodyPart(part, char) then return part end
             return nil
         end
- 
+
         local head = bodyPart("Head")
         local torso = bodyPart("UpperTorso") or bodyPart("Torso") or bodyPart("LowerTorso") or root
         local topOffset = 3.0
         if head then
             topOffset = clamp(head.Position.Y + head.Size.Y * 0.5 - root.Position.Y, 2.0, 4.0)
         end
- 
+
         local hip = (hum and tonumber(hum.HipHeight)) or 0
         local bottomOffset = hip > 0.5 and (hip + root.Size.Y * 0.5) or 3.0
         bottomOffset = clamp(bottomOffset, 2.5, 4.0)
         local worldHeight = clamp(topOffset + bottomOffset, 4.5, 7.5)
         local worldWidth = clamp(torso.Size.X + 0.75, 1.8, 3.0)
- 
+
         local fov = clamp(cam.FieldOfView, 1, 120)
         local focal = viewport.Y / (2 * math.tan(math.rad(fov) * 0.5))
         -- A minimum projection depth prevents extreme sizes when the camera is
@@ -1645,17 +1703,17 @@ do
         if width ~= width or height ~= height or width == math.huge or height == math.huge then
             return nil, "unstable"
         end
- 
+
         local sizeScale = math.min(1, (viewport.X * 0.28) / math.max(width, 1),
                                       (viewport.Y * 0.58) / math.max(height, 1))
         width = math.max(6, width * sizeScale)
         height = math.max(10, height * sizeScale)
- 
+
         local x = rootPoint.X - width * 0.5
         local y = rootPoint.Y - topOffset * scale * sizeScale
         local right = x + width
         local bottom = y + height
- 
+
         -- Keep partially visible characters clipped to the viewport; only fully
         -- off-screen players are hidden. This avoids flicker along screen edges.
         if right <= 0 or x >= viewport.X or bottom <= 0 or y >= viewport.Y then
@@ -1669,7 +1727,7 @@ do
         if clippedW <= 1 or clippedH <= 1 then return nil, "outside" end
         return minX, minY, clippedW, clippedH
     end
- 
+
     local function draw(o, plr, char, hum, root, cam, camPos, dist, vs)
         if o.char ~= char then
             hide(o)
@@ -1681,14 +1739,14 @@ do
         if not x then hide(o) return end
         local cx = x + w * 0.5
         o.shown = true
- 
+
         local color = CFG.espColor
         if CFG.espTeamColor and plr.Team then color = plr.TeamColor.Color end
         if CFG.espVisCheck then
             local head = char:FindFirstChild("Head")
             if Targeting.visible(camPos, head and head.Position or root.Position, char) then color = CFG.espVisColor end
         end
- 
+
         -- box
         if CFG.espBox and CFG.espBoxStyle == "Full" then
             local p, s = UDim2.fromOffset(x, y), UDim2.fromOffset(w, h)
@@ -1714,7 +1772,7 @@ do
             o.shadow.Visible = false; o.box.Visible = false
             if o.corners then for i = 1, #o.corners do o.corners[i].Visible = false end end
         end
- 
+
         -- vida
         if CFG.espHealth and hum then
             local mh = hum.MaxHealth
@@ -1728,7 +1786,7 @@ do
         else
             o.hpBg.Visible = false; o.hpFill.Visible = false
         end
- 
+
         -- nome e distância
         local ts = CFG.espTextSize
         if CFG.espName then
@@ -1748,7 +1806,7 @@ do
         else
             o.info.Visible = false
         end
- 
+
         -- tracer
         if CFG.espTracer then
             local fx, fy = vs.X * 0.5, vs.Y
@@ -1759,7 +1817,7 @@ do
         else
             o.tracer.Visible = false
         end
- 
+
         -- skeleton
         if CFG.espSkeleton then
             local bones = char:FindFirstChild("UpperTorso") and R15 or R6
@@ -1788,7 +1846,7 @@ do
         elseif o.bones then
             for i = 1, #o.bones do o.bones[i].Visible = false end
         end
- 
+
         -- chams
         if CFG.espChams then
             if not o.hl then
@@ -1812,7 +1870,7 @@ do
             o.hl.Enabled = false
         end
     end
- 
+
     function ESP.remove(plr)
         local o = ESP.objs[plr]
         if not o then return end
@@ -1823,16 +1881,21 @@ do
         if o.corners then for i = 1, #o.corners do kill(o.corners[i]) end end
         if o.bones then for i = 1, #o.bones do kill(o.bones[i]) end end
     end
- 
+
     function ESP.hideAll()
         for _, o in pairs(ESP.objs) do hide(o) end
     end
- 
+
     function ESP.clear()
         for plr in pairs(ESP.objs) do ESP.remove(plr) end
     end
- 
+
     function ESP.update()
+        if not hasFeatureAccess("esp") then
+            CFG.espEnabled = false
+            ESP.hideAll()
+            return
+        end
         if not CFG.espEnabled then
             if ESP.active then
                 ESP.hideAll()
@@ -1848,7 +1911,7 @@ do
         local now = os.clock()
         local seen = {}
         local list = Players:GetPlayers()
- 
+
         for i = 1, #list do
             local plr = list[i]
             if plr ~= LocalPlayer and plr.Parent == Players then
@@ -1856,7 +1919,7 @@ do
                 local okPlayer, errPlayer = pcall(function()
                     local rawChar = plr.Character
                     local o = ESP.objs[plr]
- 
+
                     -- CharacterAdded/respawn can expose the Model before its Humanoid
                     -- and root are parented. Do not destroy the overlay on that one frame.
                     if o and o.char ~= rawChar then
@@ -1865,7 +1928,7 @@ do
                         o.missingSince = now
                         o.errorSince = nil
                     end
- 
+
                     local char, hum, root = espParts(plr)
                     if not char or not root then
                         if o then
@@ -1874,7 +1937,7 @@ do
                         end
                         return
                     end
- 
+
                     if not o then
                         o = create(plr)
                         ESP.objs[plr] = o
@@ -1882,7 +1945,7 @@ do
                     o.char = char
                     o.missingSince = nil
                     o.errorSince = nil
- 
+
                     -- Team and distance are intentional filters; unlike transient
                     -- rig loading, they hide immediately and predictably.
                     if not CFG.espTeams and isTeammate(plr) then
@@ -1895,7 +1958,7 @@ do
                         hide(o)
                         return
                     end
- 
+
                     draw(o, plr, char, hum, root, cam, camPos, dist, vs)
                 end)
                 if not okPlayer then
@@ -1912,7 +1975,7 @@ do
                 end
             end
         end
- 
+
         for plr in pairs(ESP.objs) do
             if not seen[plr] or plr.Parent ~= Players then
                 ESP.remove(plr)
@@ -1920,16 +1983,16 @@ do
         end
     end
 end
- 
+
 local Hud = { t = 0, frames = 0 }
- 
+
 local function richSafe(s)
     s = string.gsub(tostring(s), "&", "&amp;")
     s = string.gsub(s, "<", "&lt;")
     s = string.gsub(s, ">", "&gt;")
     return s
 end
- 
+
 function Hud.update(dt)
     Hud.frames = Hud.frames + 1
     Hud.t = Hud.t + dt
@@ -1953,7 +2016,7 @@ function Hud.update(dt)
     end
     UI.hudLabel.Text = line .. '  <font color="#8f96b0">' .. fps .. ' fps</font>'
 end
- 
+
 -- ============================================================
 -- Movimento: Speed, Fly, Teleport
 -- ============================================================
@@ -1962,8 +2025,14 @@ local Fly = {
     bv = nil, bg = nil, hum = nil, controls = nil, loading = false, lastTry = -10,
     up = false, down = false,
 }
- 
+
 function Move.speedStep(dt)
+    if not hasFeatureAccess("movement") then
+        CFG.speedEnabled = false
+        Move.speedRestore()
+        Move.curSpeed = nil
+        return
+    end
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -1997,7 +2066,7 @@ function Move.speedStep(dt)
         end
     end
 end
- 
+
 function Move.speedRestore()
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -2009,7 +2078,7 @@ function Move.speedRestore()
         end
     end
 end
- 
+
 function Move.bindInputs()
     Janitor.connect(UserInputService.InputBegan, function(input, gpe)
         if gpe then return end
@@ -2019,7 +2088,7 @@ function Move.bindInputs()
         if inputMatches(input, CFG.speedSprintKey) then Move.sprintHeld = false end
     end)
 end
- 
+
 function Fly.ensureControls()
     if Fly.controls or Fly.loading then return end
     local now = os.clock()
@@ -2037,7 +2106,7 @@ function Fly.ensureControls()
         Fly.loading = false
     end)
 end
- 
+
 function Fly.moveVector(hum)
     local c = Fly.controls
     if c then
@@ -2054,7 +2123,7 @@ function Fly.moveVector(hum)
     end
     return Vector3.new(0, 0, 0)
 end
- 
+
 function Fly.stop()
     if Fly.bv then
         local x = Fly.bv
@@ -2072,7 +2141,7 @@ function Fly.stop()
     Fly.up = false
     Fly.down = false
 end
- 
+
 function Fly.start(hum, root)
     Fly.stop()
     local bv = Instance.new("BodyVelocity")
@@ -2093,7 +2162,7 @@ function Fly.start(hum, root)
     hum.PlatformStand = true
     Fly.hum = hum
 end
- 
+
 function Fly.hybridStep()
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -2111,8 +2180,13 @@ function Fly.hybridStep()
         root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
     end
 end
- 
+
 function Fly.step()
+    if not hasFeatureAccess("movement") then
+        CFG.flyEnabled = false
+        if Fly.bv or Fly.bg then Fly.stop() end
+        return
+    end
     if not CFG.flyEnabled then
         if Fly.bv or Fly.bg then Fly.stop() end
         return
@@ -2162,7 +2236,7 @@ function Fly.step()
         end
     end
 end
- 
+
 -- botões ▲ ▼ (celular). O movimento horizontal é SEMPRE o analógico nativo.
 function Fly.buildButtons()
     local function mkBtn(label, pos, flag)
@@ -2193,13 +2267,13 @@ function Fly.buildButtons()
     Fly.btnUp = mkBtn("▲", UDim2.new(1, -86, 0.5, -96), "up")
     Fly.btnDown = mkBtn("▼", UDim2.new(1, -86, 0.5, -30), "down")
 end
- 
+
 function Fly.updateButtons()
-    local vis = CFG.flyEnabled and CFG.flyShowButtons
+    local vis = hasFeatureAccess("movement") and CFG.flyEnabled and CFG.flyShowButtons
     if Fly.btnUp then Fly.btnUp.Visible = vis and true or false end
     if Fly.btnDown then Fly.btnDown.Visible = vis and true or false end
 end
- 
+
 function Fly.bindInputs()
     Janitor.connect(UserInputService.InputBegan, function(input, gpe)
         if gpe then return end
@@ -2209,7 +2283,7 @@ function Fly.bindInputs()
         end
     end)
 end
- 
+
 local function getLocalCharacterRoot()
     local char = LocalPlayer.Character
     if not char then return nil, nil end
@@ -2217,8 +2291,12 @@ local function getLocalCharacterRoot()
     if not root or not root:IsA("BasePart") then return char, nil end
     return char, root
 end
- 
-function Move.teleportTo(cframe, description)
+
+function Move.teleportTo(cframe, description, requiredPermission)
+    requiredPermission = requiredPermission or "teleport"
+    if not requireFeatureAccess(requiredPermission, requiredPermission == "tptoolbreno" and "TP Tool" or "Teleport") then
+        return false
+    end
     local char, root = getLocalCharacterRoot()
     if not char or not root then
         notify("Teleport", "Seu personagem ainda não carregou.")
@@ -2236,8 +2314,9 @@ function Move.teleportTo(cframe, description)
     notify("Teleport", description or "Destino alcançado.")
     return true
 end
- 
+
 function Move.savePosition()
+    if not requireFeatureAccess("teleport", "Salvar posição") then return end
     local _, root = getLocalCharacterRoot()
     if not root then
         notify("Teleport", "Seu personagem ainda não carregou.")
@@ -2246,16 +2325,24 @@ function Move.savePosition()
     Move.savedTeleportCFrame = root.CFrame
     notify("Teleport", "Posição atual salva. Use 'Voltar à posição salva'.")
 end
- 
+
 function Move.tpSaved()
+    if not requireFeatureAccess("teleport", "Voltar à posição salva") then return end
     if not Move.savedTeleportCFrame then
         notify("Teleport", "Salve uma posição antes de voltar.")
         return
     end
     Move.teleportTo(Move.savedTeleportCFrame, "Você voltou à posição salva.")
 end
- 
+
 function Move.tpPlayer(playerName)
+    local canUseDedicated = hasFeatureAccess("tptoolbreno")
+    local canUseGeneral = hasFeatureAccess("teleport")
+    if not canUseDedicated and not canUseGeneral then
+        notify("Acesso restrito", "TP Tool (tptoolbreno) não está liberado nesta key.")
+        return false
+    end
+    local requiredPermission = canUseDedicated and "tptoolbreno" or "teleport"
     local target
     for _, plr in ipairs(Players:GetPlayers()) do
         if plr ~= LocalPlayer and (plr.Name == playerName or plr.DisplayName == playerName) then
@@ -2272,10 +2359,18 @@ function Move.tpPlayer(playerName)
         notify("Teleport", "Jogador não encontrado ou sem personagem vivo.")
         return
     end
-    Move.teleportTo(targetRoot.CFrame * CFrame.new(0, 0, 4), "Teleportado até " .. target.Name .. ".")
+    return Move.teleportTo(
+        targetRoot.CFrame * CFrame.new(0, 0, 4),
+        "Teleportado até " .. target.Name .. ".",
+        requiredPermission
+    )
 end
- 
+
+-- Alias explícito para a permissão individual configurada no keys.json.
+Move.tptoolbreno = Move.tpPlayer
+
 function Move.tpNearest()
+    if not requireFeatureAccess("teleport", "Teleportar ao mais próximo") then return end
     local _, root = getLocalCharacterRoot()
     if not root then
         notify("Teleport", "Seu personagem ainda não carregou.")
@@ -2295,8 +2390,9 @@ function Move.tpNearest()
     end
     Move.teleportTo(best.CFrame * CFrame.new(0, 0, 4), string.format("Teleportado até o mais próximo (%d studs).", math.floor(bestD)))
 end
- 
+
 function Move.tpRandom()
+    if not requireFeatureAccess("teleport", "Teleportar aleatoriamente") then return end
     local candidates = {}
     for _, plr in ipairs(Players:GetPlayers()) do
         local _, _, root = targetParts(plr)
@@ -2309,8 +2405,9 @@ function Move.tpRandom()
     local choice = candidates[math.random(1, #candidates)]
     Move.teleportTo(choice.root.CFrame * CFrame.new(0, 0, 4), "Destino aleatório: " .. choice.player.Name .. ".")
 end
- 
+
 function Move.tpSpawn()
+    if not requireFeatureAccess("teleport", "Teleportar para o Spawn") then return end
     local spawnPart
     local _, localRoot = getLocalCharacterRoot()
     local bestDistance = math.huge
@@ -2328,14 +2425,14 @@ function Move.tpSpawn()
     end
     Move.teleportTo(spawnPart.CFrame * CFrame.new(0, 4, 0), "Teleportado para o spawn.")
 end
- 
+
 -- Expansão de hitbox apenas no cliente: a alteração não muda a autoridade do servidor.
 local Hitbox = {
     originals = setmetatable({}, { __mode = "k" }),
     boxes = setmetatable({}, { __mode = "k" }),
     lastUpdate = 0,
 }
- 
+
 function Hitbox.restoreAll()
     for part, originalSize in pairs(Hitbox.originals) do
         if part and part.Parent then
@@ -2348,8 +2445,13 @@ function Hitbox.restoreAll()
     Hitbox.originals = setmetatable({}, { __mode = "k" })
     Hitbox.boxes = setmetatable({}, { __mode = "k" })
 end
- 
+
 function Hitbox.step(force)
+    if not hasFeatureAccess("hitbox") then
+        CFG.hitboxEnabled = false
+        Hitbox.restoreAll()
+        return
+    end
     if not CFG.hitboxEnabled then
         if next(Hitbox.originals) ~= nil or next(Hitbox.boxes) ~= nil then
             Hitbox.restoreAll()
@@ -2388,8 +2490,8 @@ function Hitbox.step(force)
         end
     end
 end
- 
- 
+
+
 -- Proxy local: cria uma peça consultável dentro do Character do alvo e a posiciona
 -- no ponto do retículo. Não desloca o rig original nem altera a autoridade do servidor.
 local Prox = {
@@ -2408,7 +2510,7 @@ do
     end
     Prox.rayParams.IgnoreWater = true
 end
- 
+
 function Prox.clear()
     if Prox.part then
         pcall(function() Prox.part:Destroy() end)
@@ -2417,7 +2519,7 @@ function Prox.clear()
     Prox.character = nil
     Prox.part = nil
 end
- 
+
 function Prox.aimPoint(cam, scale)
     local viewport = cam.ViewportSize
     local ray = cam:ViewportPointToRay(viewport.X * 0.5, viewport.Y * 0.5)
@@ -2432,7 +2534,7 @@ function Prox.aimPoint(cam, scale)
     end
     ignored[#ignored + 1] = cam
     Prox.rayParams.FilterDescendantsInstances = ignored
- 
+
     local distance = clamp(tonumber(CFG.proxDistance) or 500, 50, 2000)
     local result = Workspace:Raycast(ray.Origin, ray.Direction * distance, Prox.rayParams)
     if result then
@@ -2442,8 +2544,13 @@ function Prox.aimPoint(cam, scale)
     end
     return ray.Origin + ray.Direction * distance, ray.Direction
 end
- 
+
 function Prox.update(force)
+    if not hasFeatureAccess("prox") then
+        CFG.proxEnabled = false
+        if Prox.part then Prox.clear() end
+        return
+    end
     if not CFG.proxEnabled then
         if Prox.part then Prox.clear() end
         return
@@ -2451,10 +2558,10 @@ function Prox.update(force)
     local now = os.clock()
     if not force and now - Prox.lastUpdate < 0.03 then return end
     Prox.lastUpdate = now
- 
+
     local cam = Workspace.CurrentCamera
     if not cam then Prox.clear(); return end
- 
+
     local candidate = Targeting.pick({
         center = "Screen",
         part = CFG.proxPart or "Head",
@@ -2468,7 +2575,7 @@ function Prox.update(force)
         Prox.clear()
         return
     end
- 
+
     if Prox.player ~= candidate.player or Prox.character ~= candidate.char
        or not Prox.part or not Prox.part.Parent then
         Prox.clear()
@@ -2490,7 +2597,7 @@ function Prox.update(force)
         Prox.character = candidate.char
         Prox.part = proxy
     end
- 
+
     local scale = clamp(tonumber(CFG.proxScale) or 3, 1, 20)
     local point, direction = Prox.aimPoint(cam, scale)
     local proxy = Prox.part
@@ -2500,13 +2607,14 @@ function Prox.update(force)
     proxy.Color = CFG.uiAccentColor or Color3.fromRGB(240, 52, 10)
     proxy.Transparency = CFG.proxVisual and 0.58 or 1
 end
- 
+
 -- ============================================================
 -- Armas: clonar Tools, equipar, equip remote
 -- ============================================================
 local Weapons = { idx = 0 }
- 
+
 function Weapons.cloneAll()
+    if not requireFeatureAccess("weapons", "Clonar Tools") then return end
     local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
     if not backpack then
         notify("Armas", "Backpack não encontrada.")
@@ -2552,8 +2660,9 @@ function Weapons.cloneAll()
         notify("Armas", cloned .. " tool(s) clonada(s) de " .. found .. " encontrada(s).")
     end)
 end
- 
+
 function Weapons.equipNext()
+    if not requireFeatureAccess("weapons", "Equipar Tool") then return end
     local char = LocalPlayer.Character
     local hum = char and char:FindFirstChildOfClass("Humanoid")
     local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
@@ -2574,8 +2683,9 @@ function Weapons.equipNext()
     pcall(function() hum:EquipTool(tool) end)
     notify("Armas", "Equipada: " .. tool.Name)
 end
- 
+
 function Weapons.useEquipRemote()
+    if not requireFeatureAccess("weapons", "Equip remote") then return end
     local remote = Silent.equipRemote
     if not remote then
         notify("Armas", "Equip remote não definido.")
@@ -2599,18 +2709,18 @@ function Weapons.useEquipRemote()
     end
     notify("Armas", n .. " equip(s) enviado(s) para " .. remote.Name .. ".")
 end
- 
+
 -- ============================================================
 -- Config (salvar/carregar), loops principais e Unload
 -- ============================================================
 local Config = {}
 local FILE = "SousaMods.json"
- 
+
 local function encodeValue(v)
     if typeof(v) == "Color3" then return { __c3 = { v.R, v.G, v.B } } end
     return v
 end
- 
+
 local function decodeValue(default, v)
     if typeof(default) == "Color3" then
         if type(v) == "table" and type(v.__c3) == "table" then
@@ -2624,8 +2734,28 @@ local function decodeValue(default, v)
     if type(v) == type(default) then return v end
     return nil
 end
- 
+
+local function featureForConfigKey(key)
+    key = tostring(key or "")
+    if key:sub(1, 6) == "silent" or key == "fovCenter" then return "silent" end
+    if key:sub(1, 4) == "trig" or key:sub(1, 4) == "hunt" or key:sub(1, 3) == "tgt" then return "trigger" end
+    if key:sub(1, 3) == "esp" then return "esp" end
+    if key:sub(1, 3) == "fly" or key:sub(1, 5) == "speed" then return "movement" end
+    if key:sub(1, 6) == "hitbox" then return "hitbox" end
+    if key:sub(1, 4) == "prox" then return "prox" end
+    if key:sub(1, 8) == "noRecoil" or key:sub(1, 9) == "infiniteA" or key:sub(1, 8) == "noReload" then return "weapons" end
+    if key:sub(1, 7) == "scanner" then return "scanner" end
+    if key == "fps120" or key == "fpsMax" or key:sub(1, 13) == "screenStretch" then return "screen" end
+    if key == "rgbTheme" or key == "uiAccentColor" then return "themes" end
+    if key == "hud" or key == "notifications" then return "config" end
+    return nil
+end
+
 function Config.apply(key, v)
+    local requiredFeature = featureForConfigKey(key)
+    if requiredFeature and not requireFeatureAccess(requiredFeature, requiredFeature) then
+        return false
+    end
     if key == "silentHookMethod" and v ~= "Namecall" and v ~= "Função" then
         v = "Namecall"
     end
@@ -2677,8 +2807,9 @@ function Config.apply(key, v)
         Prox.lastUpdate = 0
         if CFG.proxEnabled then pcall(Prox.update, true) end
     end
+    return true
 end
- 
+
 function Config.save()
     if not Cap.fs then
         notify("Config", "Seu executor não tem writefile/readfile.")
@@ -2699,7 +2830,7 @@ function Config.save()
         notify("Config", "Falhou ao salvar: " .. tostring(err))
     end
 end
- 
+
 function Config.load()
     if not Cap.fs then
         notify("Config", "Seu executor não tem writefile/readfile.")
@@ -2737,7 +2868,7 @@ function Config.load()
     end
     notify("Config", n .. " opções carregadas.")
 end
- 
+
 function Config.reset()
     Config.apply("rgbTheme", false)
     for k, def in pairs(DEFAULTS) do
@@ -2745,7 +2876,7 @@ function Config.reset()
     end
     notify("Config", "Padrões restaurados.")
 end
- 
+
 local function startLoops()
     pcall(function() RunService:UnbindFromRenderStep("SousaAim") end)
     pcall(function() RunService:UnbindFromRenderStep("SousaAimLast") end)
@@ -2780,7 +2911,7 @@ local function startLoops()
         if Prox.player == p then Prox.clear() end
     end)
 end
- 
+
 local function unload()
     if Env.dead then return end
     Env.dead = true
@@ -2799,7 +2930,7 @@ local function unload()
     if type(genv.SousaMods) == "table" and genv.SousaMods.Unload == unload then genv.SousaMods = nil end
     warn("[Sousa Mods] descarregado.")
 end
- 
+
 -- ============================================================
 -- Inicialização
 -- ============================================================
@@ -2814,6 +2945,7 @@ genv.SousaMods = {
     Unload = unload,
     Config = CFG,
     Version = VERSION,
+    HasFeature = hasFeatureAccess,
     Diag = Diag,
     Scan = Scan,
     Move = Move,
@@ -2829,25 +2961,25 @@ genv.SousaMods = {
 -- ============================================================
 local uiOk = safe("interface v1.18.4", function()
 local unloadMods = unload
- 
--- Sousa Mods UI v2 · Luau puro · foco mobile
+
+-- Sousa Mods UI · Luau puro · foco mobile
 -- Layout: barra lateral + cabeçalho + controles (conforme a referência)
 -- Preservados: track, unload, makeDraggable, validarKey, abrirPainel
 -- [FIX] Bloco "VALIDAÇÃO + ABRIR PAINEL" restaurado no fim do script.
- 
+
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local TweenService = game:GetService("TweenService")
- 
+
 local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
- 
+
 local OLD_NAME = "SousaModsUI"
 local oldGui = playerGui:FindFirstChild(OLD_NAME)
 if oldGui then
 	oldGui:Destroy()
 end
- 
+
 -- =====================
 -- AJUSTES RÁPIDOS (cores, tamanhos, fonte)
 -- =====================
@@ -2865,13 +2997,13 @@ local THEME = {
 	danger    = Color3.fromRGB(235, 70, 90),
 	success   = Color3.fromRGB(94, 224, 148),
 }
- 
+
 local LAYOUT = {
 	width = 680, height = 620,
 	compactWidth = 560, compactHeight = 500,
 	sidebar = 94, tabHeight = 72,
 }
- 
+
 -- Tipografia atualizada: Gotham, mais legível em telas mobile.
 local FAMILY = Font.fromEnum(Enum.Font.Gotham).Family
 local FONT = {
@@ -2883,103 +3015,207 @@ local function darkenAccent(color)
 	return Color3.new(color.R * 0.62, color.G * 0.62, color.B * 0.62)
 end
 THEME.accentDark = darkenAccent(THEME.accent)
- 
+
 -- =====================
 -- BASE (lógica preservada)
 -- =====================
 local alive = true
 local connections = {}
- 
+
 local function track(conn)
 	table.insert(connections, conn)
 	return conn
 end
- 
+
 local function trim(s)
 	return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
 end
- 
+
 -- ============================================================
 -- LICENÇAS SOUSA MODS - validação pelo keys.json do GitHub
 -- Nenhuma key é embutida no código. O JSON é a única lista válida.
 -- Formato: { "keys": { ["AAAA-BBBB-CCC"] = { "status":"active", "expiresAt":null|unix } } }
 -- ============================================================
-local KEY_DB_URL = "https://raw.githubusercontent.com/souzavz460-cmyk/sousa/refs/heads/main/keys.json"
+local KEY_DB_URL = "https://raw.githubusercontent.com/souzavz460-cmyk/sousa/main/keys.json"
 local LicenseState = {
-	valid = false,
-	key = nil,
-	status = "not_validated",
-	expiresAt = nil, -- nil = vitalícia
-	checkedAt = nil,
+    valid = false,
+    key = nil,
+    status = "not_validated",
+    expiresAt = nil, -- nil = vitalícia
+    checkedAt = nil,
+    permissions = nil,
+    userId = nil,
 }
- 
-local function validarKey(input)
-	local k = string.upper(trim(input)):gsub("%s+", "")
-	if not k:match("^[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]%-[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]%-[A-Z0-9][A-Z0-9][A-Z0-9]$") then
-		return false, "Formato inválido. Use XXXX-XXXX-XXX.", "denied"
-	end
- 
-	-- Busca o arquivo publicado no branch main, evitando cache do RAW.
-	local fetched, decodedOrError = pcall(function()
-		local raw = game:HttpGet(KEY_DB_URL .. "?t=" .. tostring(os.time()))
-		assert(type(raw) == "string" and #raw > 1, "O GitHub retornou um arquivo vazio.")
-		return HttpService:JSONDecode(raw)
-	end)
- 
-	if not fetched then
-		return false, "Não foi possível ler keys.json: " .. tostring(decodedOrError), "network"
-	end
- 
-	local decoded = decodedOrError
-	if type(decoded) ~= "table" or type(decoded.keys) ~= "table" then
-		return false, "Formato do keys.json inválido. Esperado um objeto com 'keys'.", "configuration"
-	end
- 
-	local record = decoded.keys[k]
-	if type(record) ~= "table" then
-		LicenseState.valid = false
-		LicenseState.key = nil
-		LicenseState.status = "not_found"
-		LicenseState.expiresAt = nil
-		return false, "Key não encontrada no keys.json publicado.", "denied"
-	end
- 
-	local status = string.lower(tostring(record.status or ""))
-	if status ~= "active" then
-		LicenseState.valid = false
-		LicenseState.key = nil
-		LicenseState.status = status
-		LicenseState.expiresAt = nil
-		local message = status == "paused" and "Esta key está pausada."
-			or status == "banned" and "Esta key foi banida."
-			or "Status da key inválido."
-		return false, message, "denied"
-	end
- 
-	local expiry = record.expiresAt
-	if expiry ~= nil then
-		expiry = tonumber(expiry)
-		if not expiry or expiry ~= expiry or expiry < 1 then
-			return false, "Validade incorreta no keys.json. Use null ou timestamp Unix.", "configuration"
-		end
-		expiry = math.floor(expiry)
-		if os.time() >= expiry then
-			LicenseState.valid = false
-			LicenseState.key = nil
-			LicenseState.status = "expired"
-			LicenseState.expiresAt = expiry
-			return false, "Sua key expirou.", "denied"
-		end
-	end
- 
-	LicenseState.valid = true
-	LicenseState.key = k
-	LicenseState.status = "active"
-	LicenseState.expiresAt = expiry
-	LicenseState.checkedAt = os.time()
-	return true, "Key autorizada.", "success"
+
+local function fetchKeysJson()
+    local url = KEY_DB_URL .. "?cache=" .. tostring(os.time())
+    local errors = {}
+    local candidates = {}
+    local seen = {}
+
+    local function addRequest(name, fn)
+        if type(fn) == "function" and not seen[fn] then
+            seen[fn] = true
+            candidates[#candidates + 1] = { name = name, fn = fn }
+        end
+    end
+
+    -- Diferentes executores expõem nomes diferentes para a mesma API HTTP.
+    addRequest("request", genv and genv.request)
+    addRequest("http_request", genv and genv.http_request)
+    addRequest("syn.request", genv and type(genv.syn) == "table" and genv.syn.request)
+    addRequest("http.request", genv and type(genv.http) == "table" and genv.http.request)
+
+    for _, candidate in ipairs(candidates) do
+        local ok, response = pcall(candidate.fn, {
+            Url = url,
+            URL = url,
+            Method = "GET",
+            Headers = { ["Cache-Control"] = "no-cache" },
+            Timeout = 12,
+        })
+        if ok then
+            local body, statusCode
+            if type(response) == "string" then
+                body = response
+            elseif type(response) == "table" then
+                body = response.Body or response.body or response.ResponseBody
+                statusCode = tonumber(response.StatusCode or response.Status or response.status_code)
+            end
+            if statusCode and (statusCode < 200 or statusCode >= 300) then
+                errors[#errors + 1] = candidate.name .. " HTTP " .. tostring(statusCode)
+            elseif type(body) == "string" and #body > 1 then
+                return body
+            else
+                errors[#errors + 1] = candidate.name .. " não retornou Body válido"
+            end
+        else
+            errors[#errors + 1] = candidate.name .. ": " .. tostring(response)
+        end
+    end
+
+    -- Alternativas usadas por alguns ambientes que não expõem request().
+    local okService, serviceBody = pcall(function() return HttpService:GetAsync(url) end)
+    if okService and type(serviceBody) == "string" and #serviceBody > 1 then
+        return serviceBody
+    elseif not okService then
+        errors[#errors + 1] = "HttpService:GetAsync: " .. tostring(serviceBody)
+    end
+
+    local okGame, gameBody = pcall(function() return game:HttpGet(url) end)
+    if okGame and type(gameBody) == "string" and #gameBody > 1 then
+        return gameBody
+    elseif not okGame then
+        errors[#errors + 1] = "game:HttpGet: " .. tostring(gameBody)
+    end
+
+    return nil, table.concat(errors, " | ")
 end
- 
+
+local function validarKey(input)
+    local k = string.upper(trim(input)):gsub("%s+", "")
+    if not k:match("^[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]%-[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]%-[A-Z0-9][A-Z0-9][A-Z0-9]$") then
+        return false, "Formato inválido. Use XXXX-XXXX-XXX.", "denied"
+    end
+
+    local raw, fetchError = fetchKeysJson()
+    if not raw then
+        return false, "Não foi possível baixar keys.json. " .. tostring(fetchError), "network"
+    end
+    raw = raw:gsub("^\239\187\191", "") -- remove BOM UTF-8, se existir
+
+    local decodedOk, decodedOrError = pcall(function()
+        return HttpService:JSONDecode(raw)
+    end)
+    if not decodedOk then
+        local preview = raw:sub(1, 90):gsub("[%c]", " ")
+        return false, "keys.json foi recebido, mas o JSON está inválido: " .. tostring(decodedOrError) .. " | início: " .. preview, "configuration"
+    end
+
+    local decoded = decodedOrError
+    if type(decoded) ~= "table" or type(decoded.keys) ~= "table" then
+        return false, "Formato do keys.json inválido. Esperado {\"keys\":{...}}.", "configuration"
+    end
+
+    local record = decoded.keys[k]
+    if type(record) ~= "table" then
+        LicenseState.valid = false
+        LicenseState.key = nil
+        LicenseState.status = "not_found"
+        LicenseState.expiresAt = nil
+        LicenseState.permissions = nil
+        LicenseState.userId = nil
+        FeatureAccess.active = false
+        FeatureAccess.permissions = nil
+        return false, "Key não encontrada no keys.json publicado.", "denied"
+    end
+
+    local status = string.lower(tostring(record.status or ""))
+    if status ~= "active" then
+        LicenseState.valid = false
+        LicenseState.key = nil
+        LicenseState.status = status
+        LicenseState.expiresAt = nil
+        LicenseState.permissions = nil
+        LicenseState.userId = nil
+        FeatureAccess.active = false
+        FeatureAccess.permissions = nil
+        local message = status == "paused" and "Esta key está pausada."
+            or status == "banned" and "Esta key foi banida."
+            or "Status da key inválido."
+        return false, message, "denied"
+    end
+
+    local boundUserId = record.userId or record.UserId
+    if boundUserId ~= nil then
+        boundUserId = tonumber(boundUserId)
+        if not boundUserId or boundUserId < 1 then
+            return false, "userId inválido no registro desta key.", "configuration"
+        end
+        if boundUserId ~= LocalPlayer.UserId then
+            FeatureAccess.active = false
+            FeatureAccess.permissions = nil
+            return false, "Esta key está vinculada a outra conta Roblox.", "denied"
+        end
+    end
+
+    local permissions = record.permissions or record.features
+    if permissions ~= nil and type(permissions) ~= "table" then
+        return false, "Permissões inválidas no keys.json. Use um objeto com true/false.", "configuration"
+    end
+
+    local expiry = record.expiresAt
+    if expiry ~= nil then
+        expiry = tonumber(expiry)
+        if not expiry or expiry ~= expiry or expiry < 1 then
+            return false, "Validade incorreta no keys.json. Use null ou timestamp Unix.", "configuration"
+        end
+        expiry = math.floor(expiry)
+        if os.time() >= expiry then
+            LicenseState.valid = false
+            LicenseState.key = nil
+            LicenseState.status = "expired"
+            LicenseState.expiresAt = expiry
+            LicenseState.permissions = nil
+            LicenseState.userId = boundUserId
+            FeatureAccess.active = false
+            FeatureAccess.permissions = nil
+            return false, "Sua key expirou.", "denied"
+        end
+    end
+
+    LicenseState.valid = true
+    LicenseState.key = k
+    LicenseState.status = "active"
+    LicenseState.expiresAt = expiry
+    LicenseState.checkedAt = os.time()
+    LicenseState.permissions = permissions
+    LicenseState.userId = boundUserId
+    FeatureAccess.active = true
+    FeatureAccess.permissions = permissions
+    return true, "Key autorizada.", "success"
+end
+
 -- =====================
 -- HELPERS VISUAIS
 -- =====================
@@ -2993,18 +3229,18 @@ local function make(className, props, parent)
 	end
 	return obj
 end
- 
+
 local function with(defaults, props)
 	for k, v in pairs(props or {}) do
 		defaults[k] = v
 	end
 	return defaults
 end
- 
+
 local function frame(parent, props)
 	return make("Frame", with({ BorderSizePixel = 0 }, props), parent)
 end
- 
+
 local function button(parent, props)
 	return make("TextButton", with({
 		BorderSizePixel = 0,
@@ -3014,7 +3250,7 @@ local function button(parent, props)
 		FontFace = FONT.regular,
 	}, props), parent)
 end
- 
+
 local function label(parent, text, props)
 	return make("TextLabel", with({
 		Text = text,
@@ -3025,11 +3261,11 @@ local function label(parent, text, props)
 		TextXAlignment = Enum.TextXAlignment.Left,
 	}, props), parent)
 end
- 
+
 local function addCorner(parent, radius)
 	return make("UICorner", { CornerRadius = UDim.new(0, radius or 8) }, parent)
 end
- 
+
 local function addStroke(parent, color, thickness, transparency)
 	return make("UIStroke", {
 		Color = color or THEME.stroke,
@@ -3038,21 +3274,21 @@ local function addStroke(parent, color, thickness, transparency)
 		ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
 	}, parent)
 end
- 
+
 local function addGradient(parent, color1, color2, rotation)
 	return make("UIGradient", {
 		Color = ColorSequence.new(color1, color2),
 		Rotation = rotation or 90,
 	}, parent)
 end
- 
+
 local accentGradients = {}
 local function addAccentGradient(parent, rotation)
 	local gradient = addGradient(parent, THEME.accentDark, THEME.accent, rotation)
 	table.insert(accentGradients, gradient)
 	return gradient
 end
- 
+
 local function tween(obj, time, goal, style, direction)
 	TweenService:Create(obj, TweenInfo.new(
 		time,
@@ -3060,7 +3296,7 @@ local function tween(obj, time, goal, style, direction)
 		direction or Enum.EasingDirection.Out
 	), goal):Play()
 end
- 
+
 -- =====================
 -- SCREENGUI + UNLOAD
 -- =====================
@@ -3071,7 +3307,7 @@ local screenGui = make("ScreenGui", {
 	DisplayOrder = 50,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, playerGui)
- 
+
 -- Efeitos cinematográficos locais: blur de transição e brilho suave.
 -- São criados com nomes próprios e removidos no Unload.
 local interfaceBlur = Instance.new("BlurEffect")
@@ -3079,7 +3315,7 @@ interfaceBlur.Name = "SousaMods_InterfaceBlur"
 interfaceBlur.Size = 0
 interfaceBlur.Enabled = true
 interfaceBlur.Parent = Lighting
- 
+
 local interfaceBloom = Instance.new("BloomEffect")
 interfaceBloom.Name = "SousaMods_InterfaceBloom"
 interfaceBloom.Intensity = 0.22
@@ -3087,7 +3323,7 @@ interfaceBloom.Size = 22
 interfaceBloom.Threshold = 1.35
 interfaceBloom.Enabled = false
 interfaceBloom.Parent = Lighting
- 
+
 local interfaceColor = Instance.new("ColorCorrectionEffect")
 interfaceColor.Name = "SousaMods_InterfaceGlow"
 interfaceColor.Brightness = 0.025
@@ -3096,7 +3332,7 @@ interfaceColor.Saturation = 0.04
 interfaceColor.TintColor = Color3.fromRGB(255, 247, 238)
 interfaceColor.Enabled = false
 interfaceColor.Parent = Lighting
- 
+
 local mainFrame -- forward declaration for the transition effect callback
 local function setInterfaceLighting(open)
     if not interfaceBlur.Parent then return end
@@ -3114,7 +3350,7 @@ local function setInterfaceLighting(open)
         end)
     end
 end
- 
+
 -- Perfil do usuário: criado aqui e reparentado para dentro da sidebar do painel.
 local profileCard = frame(screenGui, {
     Name = "SousaUserProfile",
@@ -3168,7 +3404,7 @@ local profileHoliday = label(profileCard, "🎅", {
     TextXAlignment = Enum.TextXAlignment.Center,
     ZIndex = 12,
 })
- 
+
 local function applyAccent(color)
 	if typeof(color) ~= "Color3" then return end
 	local oldAccent = THEME.accent
@@ -3176,13 +3412,13 @@ local function applyAccent(color)
 	local oldHex = oldAccent:ToHex():lower()
 	local newHex = color:ToHex():lower()
 	local newDark = darkenAccent(color)
- 
+
 	THEME.accent = color
 	THEME.accentDark = newDark
 	UI.accent = color
 	CFG.uiAccentColor = color
 	if UI.updateThemeHex then pcall(UI.updateThemeHex, color) end
- 
+
 	local roots = { screenGui }
 	if UI.overlay then roots[#roots + 1] = UI.overlay end
 	if UI.gui then roots[#roots + 1] = UI.gui end
@@ -3211,7 +3447,7 @@ local function applyAccent(color)
 				end
 				if changed then obj.Color = ColorSequence.new(points) end
 			end
- 
+
 			if obj:IsA("TextLabel") or obj:IsA("TextButton") then
 				local currentText = obj.Text
 				if oldHex ~= newHex and string.find(string.lower(currentText), oldHex, 1, true) then
@@ -3220,7 +3456,7 @@ local function applyAccent(color)
 			end
 		end
 	end
- 
+
 	for i = #accentGradients, 1, -1 do
 		local gradient = accentGradients[i]
 		if gradient and gradient.Parent then
@@ -3230,7 +3466,7 @@ local function applyAccent(color)
 		end
 	end
 end
- 
+
 -- RGB de cor única: atualiza somente objetos de destaque já identificados.
 -- Não percorre a árvore inteira da interface a cada frame e não reescreve HEX.
 local function captureAccentTargets()
@@ -3240,14 +3476,14 @@ local function captureAccentTargets()
     if UI.overlay then roots[#roots + 1] = UI.overlay end
     if UI.gui then roots[#roots + 1] = UI.gui end
     if UI.toasts then roots[#roots + 1] = UI.toasts end
- 
+
     local function add(obj, property, isDark)
         if not seen[obj] then seen[obj] = {} end
         if seen[obj][property] then return end
         seen[obj][property] = true
         targets[#targets + 1] = { object = obj, property = property, dark = isDark }
     end
- 
+
     for _, root in ipairs(roots) do
         for _, obj in ipairs(root:GetDescendants()) do
             if obj:IsA("GuiObject") then
@@ -3264,11 +3500,11 @@ local function captureAccentTargets()
     end
     return targets
 end
- 
+
 setRGBTheme = function(enabled)
     enabled = enabled and true or false
     if enabled == RGBTheme.enabled then return true end
- 
+
     if enabled then
         RGBTheme.baseColor = CFG.uiAccentColor or THEME.accent
         RGBTheme.targets = captureAccentTargets()
@@ -3280,14 +3516,14 @@ setRGBTheme = function(enabled)
             RGBTheme.accumulator = RGBTheme.accumulator + dt
             if RGBTheme.accumulator < 0.05 then return end
             RGBTheme.accumulator = 0
- 
+
             local hue = (os.clock() * 0.14) % 1
             local color = Color3.fromHSV(hue, 0.92, 1)
             local dark = darkenAccent(color)
             THEME.accent, THEME.accentDark = color, dark
             UI.accent = color
             CFG.uiAccentColor = color
- 
+
             for i = #RGBTheme.targets, 1, -1 do
                 local target = RGBTheme.targets[i]
                 local obj = target.object
@@ -3310,7 +3546,7 @@ setRGBTheme = function(enabled)
         end)
         return true
     end
- 
+
     RGBTheme.enabled = false
     if RGBTheme.connection then
         RGBTheme.connection:Disconnect()
@@ -3322,9 +3558,9 @@ setRGBTheme = function(enabled)
     RGBTheme.baseColor = restoreColor
     return true
 end
- 
+
 UI.applyPanelAccent = applyAccent
- 
+
 local function unload()
 	if not alive then return end
 	alive = false
@@ -3348,11 +3584,11 @@ local function unload()
     end
 	unloadMods()
 end
- 
+
 Janitor.add(unload)
- 
+
 track(screenGui.Destroying:Connect(unload))
- 
+
 -- Arrasto seguro (lógica do Gemini mantida)
 local function makeDraggable(handle, target, onTap)
 	handle.Active = true
@@ -3361,7 +3597,7 @@ local function makeDraggable(handle, target, onTap)
 	local activeInput = nil
 	local startPos = nil
 	local startFramePos = nil
- 
+
 	track(handle.InputBegan:Connect(function(input)
 		if not alive then return end
 		if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -3373,7 +3609,7 @@ local function makeDraggable(handle, target, onTap)
 			startFramePos = target.Position
 		end
 	end))
- 
+
 	track(UserInputService.InputChanged:Connect(function(input)
 		if not alive or not dragging then return end
 		if input == activeInput
@@ -3391,7 +3627,7 @@ local function makeDraggable(handle, target, onTap)
 			)
 		end
 	end))
- 
+
 	track(UserInputService.InputEnded:Connect(function(input)
 		if not alive or not dragging then return end
 		if input == activeInput then
@@ -3403,18 +3639,18 @@ local function makeDraggable(handle, target, onTap)
 		end
 	end))
 end
- 
+
 -- =====================
 -- TOQUE (um só InputEnded solta botões e sliders)
 -- =====================
 local releases = {}
 local sliding = nil
- 
+
 local function isPress(input)
 	return input.UserInputType == Enum.UserInputType.MouseButton1
 		or input.UserInputType == Enum.UserInputType.Touch
 end
- 
+
 local function onHold(obj, down, up)
 	track(obj.InputBegan:Connect(function(input)
 		if alive and isPress(input) then
@@ -3424,7 +3660,7 @@ local function onHold(obj, down, up)
 		end
 	end))
 end
- 
+
 track(UserInputService.InputEnded:Connect(function(input)
 	local list = releases[input]
 	if list then
@@ -3434,7 +3670,7 @@ track(UserInputService.InputEnded:Connect(function(input)
 		end
 	end
 end))
- 
+
 track(UserInputService.InputChanged:Connect(function(input)
 	if not alive or not sliding then return end
 	if input == sliding.input
@@ -3443,7 +3679,7 @@ track(UserInputService.InputChanged:Connect(function(input)
 		sliding.move(input.Position.X)
 	end
 end))
- 
+
 local function pressColor(obj, normal, pressed)
 	onHold(obj, function()
 		tween(obj, 0.08, { BackgroundColor3 = pressed })
@@ -3451,7 +3687,7 @@ local function pressColor(obj, normal, pressed)
 		tween(obj, 0.2, { BackgroundColor3 = normal })
 	end)
 end
- 
+
 local function pressScale(obj)
 	local scale = make("UIScale", {}, obj)
 	onHold(obj, function()
@@ -3460,7 +3696,7 @@ local function pressScale(obj)
 		tween(scale, 0.22, { Scale = 1 }, Enum.EasingStyle.Back)
 	end)
 end
- 
+
 -- =====================
 -- JANELA E ÍCONES (desenhados, sem assets)
 -- =====================
@@ -3503,7 +3739,7 @@ local function makeWindow(name, width, height)
     end)
 	return root, body, make("UIScale", {}, root)
 end
- 
+
 -- kind: "grid", "eye", "box" ou "gear"
 local function makeIcon(kind, parent, props)
 	local box = frame(parent, with({
@@ -3511,7 +3747,7 @@ local function makeIcon(kind, parent, props)
 		BackgroundTransparency = 1,
 	}, props))
 	local fills, lines = {}, {}
- 
+
 	local function shape(x, y, w, h, radius, outline)
 		local f = frame(box, {
 			AnchorPoint = Vector2.new(0.5, 0.5),
@@ -3527,7 +3763,7 @@ local function makeIcon(kind, parent, props)
 			table.insert(fills, f)
 		end
 	end
- 
+
 	if kind == "grid" then
 		for _, x in ipairs({ 6, 16 }) do
 			for _, y in ipairs({ 6, 16 }) do
@@ -3552,19 +3788,19 @@ local function makeIcon(kind, parent, props)
 			shape(11 + math.cos(a) * 8, 11 + math.sin(a) * 8, 3, 3, 1, false)
 		end
 	end
- 
+
 	local function paint(color)
 		for _, f in ipairs(fills) do f.BackgroundColor3 = color end
 		for _, s in ipairs(lines) do s.Color = color end
 	end
 	return box, paint
 end
- 
+
 -- =====================
 -- COMPONENTES
 -- =====================
 local closeDropdown = nil
- 
+
 local function addToggle(page, text, default, callback)
 	local state = default == true
 	local row = button(page, {
@@ -3573,7 +3809,7 @@ local function addToggle(page, text, default, callback)
 		LayoutOrder = #page:GetChildren(),
 	})
 	addCorner(row, 6)
- 
+
 	local switch = frame(row, {
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, 2, 0.5, 0),
@@ -3582,7 +3818,7 @@ local function addToggle(page, text, default, callback)
 	})
 	addCorner(switch, 13)
 	addStroke(switch, THEME.stroke, 1, 0.2)
- 
+
 	local onFill = frame(switch, {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = WHITE,
@@ -3590,7 +3826,7 @@ local function addToggle(page, text, default, callback)
 	})
 	addCorner(onFill, 13)
 	addAccentGradient(onFill, 0)
- 
+
 	local knob = frame(switch, {
 		AnchorPoint = Vector2.new(0, 0.5),
 		Position = UDim2.new(0, state and 23 or 3, 0.5, 0),
@@ -3599,18 +3835,18 @@ local function addToggle(page, text, default, callback)
 		ZIndex = 2,
 	})
 	addCorner(knob, 10)
- 
+
 	label(row, text, {
 		Position = UDim2.fromOffset(60, 0),
 		Size = UDim2.new(1, -62, 1, 0),
 	})
- 
+
 	onHold(row, function()
 		tween(row, 0.08, { BackgroundTransparency = 0.4 })
 	end, function()
 		tween(row, 0.25, { BackgroundTransparency = 1 })
 	end)
- 
+
 	track(row.Activated:Connect(function()
 		state = not state
 		tween(knob, 0.22, {
@@ -3621,12 +3857,12 @@ local function addToggle(page, text, default, callback)
 		if callback then callback(state) end
 	end))
 end
- 
+
 local function addDropdown(page, text, options, default, callback)
 	local ITEM, CLOSED = 48, 70
 	local selected = default or options[1]
 	local open = false
- 
+
 	local holder = frame(page, {
 		Size = UDim2.new(1, 0, 0, CLOSED),
 		BackgroundTransparency = 1,
@@ -3634,17 +3870,17 @@ local function addDropdown(page, text, options, default, callback)
 		LayoutOrder = #page:GetChildren(),
 	})
 	label(holder, text, { Position = UDim2.fromOffset(2, 0), Size = UDim2.new(1, -2, 0, 16) })
- 
+
 	local box = button(holder, { Position = UDim2.fromOffset(1, 19), Size = UDim2.new(1, -2, 0, 48) })
 	addCorner(box, 6)
 	addStroke(box, THEME.stroke, 1, 0.5)
 	pressColor(box, THEME.card, THEME.cardHover)
- 
+
 	local current = label(box, selected, {
 		Position = UDim2.fromOffset(12, 0),
 		Size = UDim2.new(1, -44, 1, 0),
 	})
- 
+
 	local function dotPos(i, up)
 		return UDim2.new(1, -20 + i, 0.5, (up and -1 or 1) * (2 - math.abs(i)))
 	end
@@ -3657,17 +3893,17 @@ local function addDropdown(page, text, options, default, callback)
 			BackgroundColor3 = THEME.muted,
 		})
 	end
- 
+
 	local list = frame(holder, {
 		Position = UDim2.fromOffset(1, CLOSED + 3),
 		Size = UDim2.new(1, -2, 0, #options * ITEM),
 		BackgroundColor3 = THEME.card,
 	})
 	addCorner(list, 6)
- 
+
 	local setOpen
 	local function close() setOpen(false) end
- 
+
 	function setOpen(value)
 		if open == value then return end
 		open = value
@@ -3683,7 +3919,7 @@ local function addDropdown(page, text, options, default, callback)
 			tween(dot, 0.18, { Position = dotPos(i, value) })
 		end
 	end
- 
+
 	local items = {}
 	for i, option in ipairs(options) do
 		local item = button(list, {
@@ -3699,13 +3935,13 @@ local function addDropdown(page, text, options, default, callback)
 			TextColor3 = option == selected and THEME.accent or THEME.muted,
 		})
 		items[option] = itemText
- 
+
 		onHold(item, function()
 			tween(item, 0.08, { BackgroundTransparency = 0 })
 		end, function()
 			tween(item, 0.2, { BackgroundTransparency = 1 })
 		end)
- 
+
 		track(item.Activated:Connect(function()
 			if items[selected] then items[selected].TextColor3 = THEME.muted end
 			selected = option
@@ -3715,17 +3951,17 @@ local function addDropdown(page, text, options, default, callback)
 			if callback then callback(option) end
 		end))
 	end
- 
+
 	track(box.Activated:Connect(function()
 		setOpen(not open)
 	end))
 end
- 
+
 local function addSlider(page, text, minVal, maxVal, default, step, suffix, callback)
 	local RADIUS = 9
 	local decimals = #(tostring(step):match("%.(%d+)") or "")
 	local value = math.clamp(default, minVal, maxVal)
- 
+
 	local row = frame(page, {
 		Size = UDim2.new(1, 0, 0, 64),
 		BackgroundTransparency = 1,
@@ -3751,7 +3987,7 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 	local fill = frame(rail, { BackgroundColor3 = WHITE })
 	addCorner(fill, 2)
 	addAccentGradient(fill, 0)
- 
+
 	local knob = frame(bar, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Size = UDim2.fromOffset(8, 8),
@@ -3761,7 +3997,7 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 	addCorner(knob, 8)
 	addStroke(knob, THEME.accent, 5, 0)
 	local knobScale = make("UIScale", {}, knob)
- 
+
 	local function render(instant)
 		local rel = (value - minVal) / (maxVal - minVal)
 		local offset = math.floor(RADIUS - 2 * RADIUS * rel + 0.5)
@@ -3778,7 +4014,7 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 			text, THEME.accent:ToHex(), value, suffix
 		)
 	end
- 
+
 	local function move(x)
 		local width = math.max(bar.AbsoluteSize.X - 2 * RADIUS, 1)
 		local rel = math.clamp((x - bar.AbsolutePosition.X - RADIUS) / width, 0, 1)
@@ -3790,7 +4026,7 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 			if callback then callback(value) end
 		end
 	end
- 
+
 	onHold(bar, function(input)
 		page.ScrollingEnabled = false
 		sliding = { input = input, move = move }
@@ -3801,10 +4037,10 @@ local function addSlider(page, text, minVal, maxVal, default, step, suffix, call
 		if sliding and sliding.move == move then sliding = nil end
 		tween(knobScale, 0.18, { Scale = 1 })
 	end)
- 
+
 	render(true)
 end
- 
+
 local function addButton(page, text, color, callback)
 	local b = button(page, {
 		Size = UDim2.new(1, 0, 0, 50),
@@ -3816,16 +4052,17 @@ local function addButton(page, text, color, callback)
 	})
 	addCorner(b, 6)
 	addStroke(b, color, 1, 0.55)
-	pressColor(b, THEME.card, THEME.cardHover)
-	track(b.Activated:Connect(callback))
+    pressColor(b, THEME.card, THEME.cardHover)
+    track(b.Activated:Connect(callback))
+    return b
 end
- 
+
 -- =====================
 -- 1. TELA DE KEY
 -- =====================
 local keyFrame, keyBody, keyScale = makeWindow("KeyFrame", 320, 216)
 keyFrame.ZIndex = 3
- 
+
 local keyHeader = frame(keyBody, { Size = UDim2.new(1, 0, 0, 60), BackgroundTransparency = 1 })
 label(keyHeader, "SOUSA MODS", {
 	Position = UDim2.fromOffset(18, 12),
@@ -3840,7 +4077,7 @@ label(keyHeader, "Insira sua key para continuar", {
 	TextSize = 14,
 	TextColor3 = THEME.muted,
 })
- 
+
 local keyCloseBtn = button(keyHeader, {
 	Position = UDim2.new(1, -48, 0, 11),
 	Size = UDim2.fromOffset(38, 38),
@@ -3852,7 +4089,7 @@ addCorner(keyCloseBtn, 8)
 pressColor(keyCloseBtn, THEME.card, THEME.cardHover)
 track(keyCloseBtn.Activated:Connect(unload))
 makeDraggable(keyHeader, keyFrame)
- 
+
 local inputWrap = frame(keyBody, {
 	Position = UDim2.fromOffset(18, 66),
 	Size = UDim2.new(1, -36, 0, 46),
@@ -3860,7 +4097,7 @@ local inputWrap = frame(keyBody, {
 })
 addCorner(inputWrap, 8)
 local inputStroke = addStroke(inputWrap, THEME.stroke, 1, 0.2)
- 
+
 local keyBox = make("TextBox", {
 	Position = UDim2.fromOffset(12, 0),
 	Size = UDim2.new(1, -24, 1, 0),
@@ -3876,21 +4113,21 @@ local keyBox = make("TextBox", {
 	TextSize = 15,
 	TextXAlignment = Enum.TextXAlignment.Left,
 }, inputWrap)
- 
+
 track(keyBox.Focused:Connect(function()
 	tween(inputStroke, 0.15, { Color = THEME.accent, Transparency = 0 })
 end))
 track(keyBox.FocusLost:Connect(function()
 	tween(inputStroke, 0.15, { Color = THEME.stroke, Transparency = 0.2 })
 end))
- 
+
 local statusLabel = label(keyBody, "Aguardando...", {
 	Position = UDim2.fromOffset(18, 118),
 	Size = UDim2.new(1, -36, 0, 18),
 	TextSize = 13,
 	TextColor3 = THEME.muted,
 })
- 
+
 local validateBtn = button(keyBody, {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.new(0.5, 0, 1, -39),
@@ -3907,7 +4144,7 @@ label(validateBtn, "Validar", {
 	TextXAlignment = Enum.TextXAlignment.Center,
 })
 pressScale(validateBtn)
- 
+
 -- =====================
 -- 2. BOLHA FLUTUANTE
 -- =====================
@@ -3926,7 +4163,7 @@ local bubble = button(screenGui, {
 })
 addCorner(bubble, 100)
 addAccentGradient(addStroke(bubble, WHITE, 2.5, 0), 45)
- 
+
 local glow = frame(bubble, {
 	AnchorPoint = Vector2.new(0.5, 0.5),
 	Position = UDim2.fromScale(0.5, 0.5),
@@ -3936,7 +4173,7 @@ local glow = frame(bubble, {
 addCorner(glow, 100)
 addStroke(glow, THEME.accentDark, 4, 0.72)
 pressScale(bubble)
- 
+
 -- =====================
 -- 3. PAINEL PRINCIPAL
 -- =====================
@@ -3944,7 +4181,7 @@ local mainBody, mainScale
 mainFrame, mainBody, mainScale = makeWindow("MainFrame", LAYOUT.width, LAYOUT.height)
 mainFrame.ZIndex = 2
 mainFrame.Visible = false
- 
+
 local SIDE = LAYOUT.sidebar
 local sidebar = frame(mainBody, { Size = UDim2.new(0, SIDE, 1, 0), BackgroundColor3 = THEME.sidebar })
 addCorner(sidebar, 14)
@@ -3963,7 +4200,7 @@ frame(mainBody, {
 	BackgroundColor3 = THEME.stroke,
 	BackgroundTransparency = 0.55,
 })
- 
+
 local tabList = make("ScrollingFrame", {
     Position = UDim2.fromOffset(0, 112),
 	Size = UDim2.new(1, 0, 1, -148),
@@ -3974,7 +4211,7 @@ local tabList = make("ScrollingFrame", {
 	CanvasSize = UDim2.fromOffset(0, 0),
 	ZIndex = 2,
 }, sidebar)
- 
+
 local indicator = frame(tabList, {
 	AnchorPoint = Vector2.new(1, 0),
 	Position = UDim2.new(1, 0, 0, 17),
@@ -3983,7 +4220,7 @@ local indicator = frame(tabList, {
 	ZIndex = 3,
 })
 addCorner(indicator, 2)
- 
+
 local brand = label(sidebar, "🎄 SOUSA\nMODS ❄", {
 	AnchorPoint = Vector2.new(0.5, 1),
 	Position = UDim2.new(0.5, 0, 1, -10),
@@ -3994,7 +4231,7 @@ local brand = label(sidebar, "🎄 SOUSA\nMODS ❄", {
 	TextXAlignment = Enum.TextXAlignment.Center,
 	ZIndex = 2,
 })
- 
+
 -- Pequenos detalhes de inverno/natal, sem interferir nos controles.
 label(mainBody, "❄", {
     Position = UDim2.fromOffset(7, 5), Size = UDim2.fromOffset(18, 18),
@@ -4007,7 +4244,7 @@ label(mainFrame, "❄  ✦  🎄", {
     TextColor3 = Color3.fromRGB(245, 205, 95),
     TextXAlignment = Enum.TextXAlignment.Right, ZIndex = 4,
 })
- 
+
 local header = frame(mainBody, {
 	Position = UDim2.fromOffset(SIDE + 11, 26),
 	Size = UDim2.new(1, -(SIDE + 21), 0, 46),
@@ -4035,7 +4272,7 @@ local headerDesc = label(headerCard, "", {
 	TextWrapped = true,
 })
 makeDraggable(headerCard, mainFrame)
- 
+
 local function windowButton(text, x, color)
 	local b = button(header, {
 		AnchorPoint = Vector2.new(0.5, 0.5),
@@ -4052,7 +4289,7 @@ local function windowButton(text, x, color)
 end
 local minBtn = windowButton("−", -61, THEME.muted)
 local unloadBtn = windowButton("×", -19, THEME.accent)
- 
+
 -- Aviso fixado: fica sempre visível enquanto o conteúdo das abas rola.
 local patchNotice = frame(mainBody, {
     Name = "PinnedV118PatchNotice",
@@ -4064,7 +4301,7 @@ local patchNotice = frame(mainBody, {
 addCorner(patchNotice, 7)
 addStroke(patchNotice, Color3.fromRGB(235, 190, 112), 1, 0.25)
 addGradient(patchNotice, Color3.fromRGB(84, 26, 25), Color3.fromRGB(25, 61, 43), 0)
-label(patchNotice, "📌  v1.18.4 PATCH  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
+label(patchNotice, "📌  v1.18.5 PATCH  •  IMAGENS FIX  •  TP TOOL  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
     Position = UDim2.fromOffset(10, 0),
     Size = UDim2.new(1, -20, 1, 0),
     TextSize = 11,
@@ -4074,7 +4311,7 @@ label(patchNotice, "📌  v1.18.4 PATCH  •  RGB LEVE  •  FPS MÁXIMO  •  S
     TextTruncate = Enum.TextTruncate.AtEnd,
     ZIndex = 9,
 })
- 
+
 -- Cordão natalino com lâmpadas animadas no topo da janela.
 local christmasTop = frame(mainBody, {
     Name = "ChristmasGarland",
@@ -4165,155 +4402,207 @@ local santaPom = frame(christmasTop, {
 })
 addCorner(santaPom, 100)
 addStroke(santaPom, Color3.fromRGB(220, 229, 240), 1, 0.25)
- 
+
 do
--- Neve fofa acumulada nas duas laterais: adesivos enviados pelo próprio usuário (Roblox Imagem), cobrindo toda a altura do painel.
+-- Decoração de inverno: mantém os quatro IDs originais do Roblox.
+-- As imagens ficam visíveis enquanto carregam; símbolos/gradientes servem de fallback
+-- caso o asset esteja privado, pendente de aprovação ou não seja disponibilizado pelo cliente.
 local SNOW_TOP = 128
 local snowH = (LAYOUT and LAYOUT.height or 620)
-local ContentProvider = game:GetService("ContentProvider")
 local SNOW_ASSET = {
     left    = "rbxassetid://122584938953338",
     right   = "rbxassetid://120501610739973",
     soft    = "rbxassetid://115706041812230",
     crystal = "rbxassetid://70649323934075",
 }
--- Cada imagem tem um desenho de reserva: se o asset não carregar, a decoração continua aparecendo.
-local snowConsumers = {}  -- [assetId] = { função(ok) ... }
-local function onSnowAsset(id, fn)
-    snowConsumers[id] = snowConsumers[id] or {}
-    table.insert(snowConsumers[id], fn)
+
+local function panelHeight()
+    local h = 0
+    pcall(function() h = mainBody.AbsoluteSize.Y end)
+    if type(h) ~= "number" or h < SNOW_TOP + 20 then
+        h = (LAYOUT and LAYOUT.height) or 620
+    end
+    return h
 end
- 
-local function bankFallback(parent, fromLeft)
-    local f = frame(parent, {
-        BackgroundColor3 = Color3.fromRGB(240, 247, 255), BackgroundTransparency = 0,
-        Size = UDim2.fromScale(1, 1), ZIndex = 1, Visible = false,
+
+local function sideFallback(name, fromLeft)
+    local fallback = frame(mainBody, {
+        Name = name,
+        Position = fromLeft and UDim2.fromOffset(0, SNOW_TOP) or UDim2.new(1, -38, 0, SNOW_TOP),
+        Size = UDim2.new(0, 38, 1, -SNOW_TOP),
+        BackgroundColor3 = Color3.fromRGB(215, 235, 255),
+        BackgroundTransparency = 0.18,
+        ZIndex = 5,
     })
     make("UIGradient", {
         Transparency = fromLeft
-            and NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 1) })
-            or  NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.3) }),
-    }, f)
-    return f
+            and NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.08), NumberSequenceKeypoint.new(1, 1) })
+            or NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.08) }),
+    }, fallback)
+    return fallback
 end
- 
+
+local leftFallback = sideFallback("SnowLeftFallback", true)
+local rightFallback = sideFallback("SnowRightFallback", false)
+
 local leftSnowImg = make("ImageLabel", {
-    AnchorPoint = Vector2.new(0, 0), Position = UDim2.fromOffset(0, SNOW_TOP),
-    Size = UDim2.new(0, 36, 0, math.max(0, snowH - SNOW_TOP)),
-    BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Stretch,
-    Image = SNOW_ASSET.left, ZIndex = 5,
+    Name = "SnowLeftAsset",
+    AnchorPoint = Vector2.new(0, 0),
+    Position = UDim2.fromOffset(0, SNOW_TOP),
+    Size = UDim2.new(0, 38, 1, -SNOW_TOP),
+    BackgroundTransparency = 1,
+    ScaleType = Enum.ScaleType.Stretch,
+    Image = SNOW_ASSET.left,
+    ImageTransparency = 0,
+    ImageColor3 = Color3.new(1, 1, 1),
+    ZIndex = 6,
 }, mainBody)
+
 local rightSnowImg = make("ImageLabel", {
-    AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, SNOW_TOP),
-    Size = UDim2.new(0, 36, 0, math.max(0, snowH - SNOW_TOP)),
-    BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Stretch,
-    Image = SNOW_ASSET.right, ZIndex = 5,
+    Name = "SnowRightAsset",
+    AnchorPoint = Vector2.new(1, 0),
+    Position = UDim2.new(1, 0, 0, SNOW_TOP),
+    Size = UDim2.new(0, 38, 1, -SNOW_TOP),
+    BackgroundTransparency = 1,
+    ScaleType = Enum.ScaleType.Stretch,
+    Image = SNOW_ASSET.right,
+    ImageTransparency = 0,
+    ImageColor3 = Color3.new(1, 1, 1),
+    ZIndex = 6,
 }, mainBody)
-do
-    local lf, rf = bankFallback(leftSnowImg, true), bankFallback(rightSnowImg, false)
-    onSnowAsset(SNOW_ASSET.left,  function(ok) leftSnowImg.ImageTransparency  = ok and 0 or 1; lf.Visible = not ok end)
-    onSnowAsset(SNOW_ASSET.right, function(ok) rightSnowImg.ImageTransparency = ok and 0 or 1; rf.Visible = not ok end)
+
+-- IsLoaded é observado diretamente na imagem. Não escondemos o asset por causa
+-- de falhas do PreloadAsync, que podem variar entre executores.
+local function bindImageFallback(imageObject, fallbackObject, assetId)
+    local settled = false
+    local function checkLoaded()
+        local loaded = false
+        local ok = pcall(function() loaded = imageObject.IsLoaded end)
+        if ok and loaded then
+            settled = true
+            if fallbackObject and fallbackObject.Parent then
+                fallbackObject.Visible = false
+            end
+        end
+    end
+
+    local okSignal, signal = pcall(function()
+        return imageObject:GetPropertyChangedSignal("IsLoaded")
+    end)
+    if okSignal and signal then
+        track(signal:Connect(checkLoaded))
+    end
+
+    task.spawn(function()
+        for _ = 1, 48 do
+            if not alive or not imageObject.Parent then return end
+            checkLoaded()
+            if settled then return end
+            task.wait(0.25)
+        end
+        if not settled then
+            if fallbackObject and fallbackObject.Parent then
+                fallbackObject.Visible = true
+            end
+            warn("[" .. BRAND .. "] asset visual não carregou: " .. tostring(assetId)
+                .. ". Confira se o ID é de uma imagem aprovada e acessível ao jogo.")
+        end
+    end)
 end
- 
--- Neve caindo em 3 camadas de profundidade, usando os adesivos enviados (macio e cristal): longe = miúda e rápida, perto = grande e lenta.
+
+bindImageFallback(leftSnowImg, leftFallback, SNOW_ASSET.left)
+bindImageFallback(rightSnowImg, rightFallback, SNOW_ASSET.right)
+
+-- Neve caindo em três camadas. Os glifos ficam visíveis até o asset correspondente carregar.
 local snowflakes = {}
 do
     local rng = Random.new(os.clock() * 1000)
     local layers = {
-        { size = {8, 12},  speed = {55, 80}, alpha = {10, 25}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {2, 5},  count = 18 },
-        { size = {14, 18}, speed = {35, 55}, alpha = {15, 35}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {4, 9},  count = 14 },
-        { size = {20, 28}, speed = {20, 34}, alpha = {20, 40}, img = SNOW_ASSET.crystal, glyph = "✦", amp = {6, 12}, count = 6  },
+        { size = {9, 13},  speed = {55, 80}, alpha = {10, 25}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {2, 5},  count = 18 },
+        { size = {14, 19}, speed = {35, 55}, alpha = {12, 30}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {4, 9},  count = 14 },
+        { size = {20, 29}, speed = {20, 34}, alpha = {15, 32}, img = SNOW_ASSET.crystal, glyph = "✦", amp = {6, 12}, count = 6  },
     }
     local n = 0
-    for _, L in ipairs(layers) do
-        for _ = 1, L.count do
+    for _, layer in ipairs(layers) do
+        for _ = 1, layer.count do
             n = n + 1
-            local size = rng:NextInteger(L.size[1], L.size[2])
+            local size = rng:NextInteger(layer.size[1], layer.size[2])
+            local baseAlpha = rng:NextInteger(layer.alpha[1], layer.alpha[2]) / 100
             local flake = make("ImageLabel", {
+                Name = layer.img == SNOW_ASSET.crystal and "CrystalParticle" or "SnowParticle",
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Size = UDim2.fromOffset(size, size),
                 BackgroundTransparency = 1,
-                Image = L.img,
-                ImageTransparency = rng:NextInteger(L.alpha[1], L.alpha[2]) / 100,
+                Image = layer.img,
+                ImageTransparency = baseAlpha,
+                ImageColor3 = Color3.new(1, 1, 1),
                 ZIndex = 8,
             }, mainBody)
-            local baseAlpha = flake.ImageTransparency
             local glyph = make("TextLabel", {
-                BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
-                Text = L.glyph, TextScaled = true, TextColor3 = Color3.fromRGB(235, 245, 255),
-                TextTransparency = baseAlpha, Font = Enum.Font.SourceSans, Visible = false, ZIndex = 1,
+                Name = "ParticleFallback",
+                BackgroundTransparency = 1,
+                Size = UDim2.fromScale(1, 1),
+                Text = layer.glyph,
+                TextScaled = true,
+                TextColor3 = Color3.fromRGB(220, 241, 255),
+                TextStrokeColor3 = Color3.fromRGB(105, 160, 210),
+                TextStrokeTransparency = 0.35,
+                TextTransparency = 0.04,
+                Font = Enum.Font.SourceSansBold,
+                Visible = true,
+                ZIndex = 9,
             }, flake)
-            onSnowAsset(L.img, function(ok)
-                flake.ImageTransparency = ok and baseAlpha or 1
-                glyph.Visible = not ok
-            end)
+            bindImageFallback(flake, glyph, layer.img)
             snowflakes[#snowflakes + 1] = {
-                gui = flake, left = n % 2 == 0,
-                base = rng:NextInteger(6, 30),
-                amp = rng:NextInteger(L.amp[1], L.amp[2]),
+                gui = flake,
+                left = n % 2 == 0,
+                base = rng:NextInteger(8, 34),
+                amp = rng:NextInteger(layer.amp[1], layer.amp[2]),
                 phase = rng:NextNumber(0, math.pi * 2),
                 freq = rng:NextNumber(0.6, 1.6),
-                speed = rng:NextInteger(L.speed[1], L.speed[2]),
-                y = rng:NextInteger(SNOW_TOP, snowH),
+                speed = rng:NextInteger(layer.speed[1], layer.speed[2]),
+                y = rng:NextInteger(SNOW_TOP, math.max(SNOW_TOP, snowH)),
             }
         end
     end
 end
- 
--- Confere se cada asset da neve/cristal realmente carrega; se não, usa o desenho de reserva e avisa no console.
-for id, consumers in pairs(snowConsumers) do
-    local probe = Instance.new("ImageLabel")
-    probe.Image = id
-    local settled = false
-    local function apply(ok)
-        for _, fn in ipairs(consumers) do pcall(fn, ok) end
-    end
-    task.spawn(function()
-        local called = pcall(function()
-            ContentProvider:PreloadAsync({ probe }, function(_, status)
-                local ok = status == Enum.AssetFetchStatus.Success
-                if not ok then
-                    warn("[" .. BRAND .. "] imagem da decoração não carregou: " .. tostring(id)
-                        .. " (confira se é o ID da IMAGEM, não do Decal, e se está aprovada)")
-                end
-                settled = true
-                apply(ok)
-            end)
-        end)
-        if not called and not settled then settled = true; apply(false) end
-        pcall(function() probe:Destroy() end)
-    end)
-    task.delay(8, function()
-        if not settled then
-            settled = true
-            warn("[" .. BRAND .. "] tempo esgotado carregando " .. tostring(id) .. "; usando desenho de reserva.")
-            apply(false)
-        end
-    end)
+
+local function updateSnowLayout()
+    snowH = panelHeight()
+    local height = math.max(0, snowH - SNOW_TOP)
+    leftFallback.Size = UDim2.new(0, 38, 0, height)
+    rightFallback.Position = UDim2.new(1, -38, 0, SNOW_TOP)
+    rightFallback.Size = UDim2.new(0, 38, 0, height)
+    leftSnowImg.Size = UDim2.new(0, 38, 0, height)
+    rightSnowImg.Position = UDim2.new(1, 0, 0, SNOW_TOP)
+    rightSnowImg.Size = UDim2.new(0, 38, 0, height)
 end
- 
+
+track(mainBody:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateSnowLayout))
+task.defer(updateSnowLayout)
+
 task.spawn(function()
     while alive and mainBody.Parent do
         local dt = RunService.Heartbeat:Wait()
         if dt > 0.1 then dt = 0.1 end
         local bottom = snowH + 12
-        for _, p in ipairs(snowflakes) do
-            local g = p.gui
-            if g.Parent then
-                p.y = p.y + p.speed * dt
-                p.phase = p.phase + p.freq * dt
-                if p.y > bottom then
-                    p.y = SNOW_TOP - 8
-                    p.phase = math.random() * math.pi * 2
+        for _, particle in ipairs(snowflakes) do
+            local gui = particle.gui
+            if gui.Parent then
+                particle.y = particle.y + particle.speed * dt
+                particle.phase = particle.phase + particle.freq * dt
+                if particle.y > bottom then
+                    particle.y = SNOW_TOP - 8
+                    particle.phase = math.random() * math.pi * 2
                 end
-                local x = p.base + math.sin(p.phase) * p.amp
-                g.Position = UDim2.new(p.left and 0 or 1, p.left and x or -x, 0, p.y)
+                local x = particle.base + math.sin(particle.phase) * particle.amp
+                gui.Position = UDim2.new(particle.left and 0 or 1, particle.left and x or -x, 0, particle.y)
             end
         end
     end
 end)
 end
- 
+
 task.spawn(function()
     local tick = 0
     while alive and mainBody.Parent do
@@ -4340,14 +4629,14 @@ task.spawn(function()
         task.wait(2.2)
     end
 end)
- 
+
 local pages = frame(mainBody, {
 	Position = UDim2.fromOffset(SIDE + 1, 116),
 	Size = UDim2.new(1, -(SIDE + 1), 1, -122),
 	BackgroundTransparency = 1,
 	ClipsDescendants = true,
 })
- 
+
 -- =====================
 -- ABAS
 -- =====================
@@ -4355,7 +4644,25 @@ local tabs = {}
 local tabCount = 0
 local currentTab = nil
 local tabCanvasBottom = 0
- 
+local refreshTabAccess
+local tpToolButton = nil
+local normalTeleportButtons = {}
+
+local TAB_FEATURES = {
+    Aimbot = "aimbot", Silent = "silent", ESP = "esp", Trigger = "trigger",
+    Teleport = "teleport", Mover = "movement", Prox = "prox", Hitbox = "hitbox",
+    Armas = "weapons", Scanner = "scanner", Tela = "screen", Temas = "themes",
+    Config = "config", Info = "info",
+}
+
+local function tabAllowed(name)
+    if name == "Info" then return FeatureAccess.active end
+    if name == "Teleport" then
+        return hasFeatureAccess("teleport") or hasFeatureAccess("tptoolbreno")
+    end
+    return hasFeatureAccess(TAB_FEATURES[name] or string.lower(tostring(name)))
+end
+
 -- Ordem visual das abas na barra lateral (independe da ordem em que o código as cria).
 -- Abas fora da lista (se surgirem novas) entram depois, na ordem de criação.
 local TAB_ORDER = {
@@ -4365,13 +4672,14 @@ local TAB_ORDER = {
 }
 local tabSlot = {}
 for i, n in ipairs(TAB_ORDER) do tabSlot[n] = i end
- 
+
 local function selectTab(name)
-	local tab = tabs[name]
-	if not alive or not tab or tab == currentTab then return end
+    local tab = tabs[name]
+    if not alive or not tab or not tabAllowed(name) then return false end
+    if tab == currentTab then return true end
 	currentTab = tab
 	if closeDropdown then closeDropdown() end
- 
+
 	for _, t in pairs(tabs) do
 		local on = t == tab
 		t.page.Visible = on
@@ -4380,19 +4688,20 @@ local function selectTab(name)
 		t.paint(on and THEME.text or THEME.muted)
 		tween(t.button, 0.15, { BackgroundTransparency = on and 0 or 1 })
 	end
- 
+
 	tween(indicator, 0.25, { Position = UDim2.new(1, 0, 0, tab.y + 9) }, Enum.EasingStyle.Quint)
 	headerTitle.Text = string.upper(name)
 	headerDesc.Text = tab.desc
 	tab.page.Position = UDim2.fromOffset(0, 14)
-	tween(tab.page, 0.22, { Position = UDim2.fromOffset(0, 0) })
+    tween(tab.page, 0.22, { Position = UDim2.fromOffset(0, 0) })
+    return true
 end
- 
+
 local function createTab(name, icon, desc)
 	tabCount = tabCount + 1
 	local slot = tabSlot[name] or (#TAB_ORDER + tabCount)
 	local y = 8 + (slot - 1) * LAYOUT.tabHeight
- 
+
 	local tabBtn = button(tabList, {
 		Position = UDim2.fromOffset(0, y),
 		Size = UDim2.new(1, 0, 0, LAYOUT.tabHeight),
@@ -4418,7 +4727,7 @@ local function createTab(name, icon, desc)
 		Visible = false,
 	})
 	paintHeader(THEME.accent)
- 
+
 	local page = make("ScrollingFrame", {
 		Size = UDim2.fromScale(1, 1),
 		BackgroundTransparency = 1,
@@ -4440,50 +4749,93 @@ local function createTab(name, icon, desc)
 		PaddingTop = UDim.new(0, 2),
 		PaddingBottom = UDim.new(0, 8),
 	}, page)
- 
-	tabs[name] = {
-		y = y, desc = desc, page = page, button = tabBtn,
-		title = title, paint = paint, headerIcon = headerIcon,
-	}
+
+    tabs[name] = {
+        name = name, y = y, desc = desc, page = page, button = tabBtn,
+        title = title, paint = paint, headerIcon = headerIcon,
+    }
 	tabCanvasBottom = math.max(tabCanvasBottom, y + LAYOUT.tabHeight + 4)
 	tabList.CanvasSize = UDim2.fromOffset(0, tabCanvasBottom)
 	track(tabBtn.Activated:Connect(function()
 		selectTab(name)
 	end))
-	return page
+    return page
 end
- 
+
+refreshTabAccess = function()
+    for name, tab in pairs(tabs) do
+        local allowed = tabAllowed(name)
+        tab.button.Visible = allowed
+        if not allowed then tab.page.Visible = false end
+    end
+
+    -- Reorganiza a barra para não deixar espaços enormes quando uma key tem poucas abas.
+    local y = 8
+    for _, name in ipairs(TAB_ORDER) do
+        local tab = tabs[name]
+        if tab and tab.button.Visible then
+            tab.y = y
+            tab.button.Position = UDim2.fromOffset(0, y)
+            y = y + LAYOUT.tabHeight
+        end
+    end
+    tabCanvasBottom = math.max(8, y + 4)
+    tabList.CanvasSize = UDim2.fromOffset(0, tabCanvasBottom)
+
+    if tpToolButton then
+        -- Só aparece quando o JSON dessa key tem permissions.tptoolbreno = true.
+        local allowed = hasFeatureAccess("tptoolbreno")
+        tpToolButton.Visible = allowed
+        tpToolButton.Active = allowed
+        tpToolButton.AutoButtonColor = allowed
+    end
+    for _, actionButton in ipairs(normalTeleportButtons) do
+        actionButton.Visible = hasFeatureAccess("teleport")
+    end
+
+    if currentTab and not tabAllowed(currentTab.name) then currentTab = nil end
+    if not currentTab then
+        for _, name in ipairs(TAB_ORDER) do
+            if tabs[name] and tabAllowed(name) then
+                selectTab(name)
+                return
+            end
+        end
+        if tabs.Info and tabAllowed("Info") then selectTab("Info") end
+    end
+end
+
 -- =====================
 -- RESPONSIVO, ABRIR E FECHAR
 -- =====================
 local compact = false
- 
+
 local function fitWindow(recenter)
 	local screen = screenGui.AbsoluteSize
 	if screen.X < 1 then return end
 	local w = math.min(compact and LAYOUT.compactWidth or LAYOUT.width, screen.X - 16)
 	local h = math.min(compact and LAYOUT.compactHeight or LAYOUT.height, screen.Y - 24)
- 
+
 	tween(mainFrame, 0.28, { Size = UDim2.fromOffset(w, h) }, Enum.EasingStyle.Quint)
 	headerDesc.Visible = w >= 400
 	headerDivider.Visible = w >= 400
 	brand.Visible = h >= 310
     patchNotice.Visible = h >= 300
     patchNotice.Size = UDim2.new(1, -(SIDE + 22), 0, 32)
- 
+
 	if recenter then
 		mainFrame.Position = UDim2.fromScale(0.5, 0.5)
 		bubble.Position = UDim2.new(0, 44, 0.5, 0)
 	end
 end
- 
+
 track(screenGui:GetPropertyChangedSignal("AbsoluteSize"):Connect(function()
 	fitWindow(true)
 end))
- 
+
 local panelOpen = false
 local panelToken = 0
- 
+
 track(mainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
 	if alive and mainFrame.Visible then
 		panelOpen = true
@@ -4495,13 +4847,13 @@ track(mainFrame:GetPropertyChangedSignal("Visible"):Connect(function()
         setInterfaceLighting(false)
 	end
 end))
- 
+
 local function setPanel(open)
 	if not alive or open == panelOpen then return end
 	panelOpen = open
 	panelToken = panelToken + 1
 	local token = panelToken
- 
+
 	if open then
 		mainFrame.Visible = true
         setInterfaceLighting(true)
@@ -4515,7 +4867,7 @@ local function setPanel(open)
 		end)
 	end
 end
- 
+
 track(minBtn.Activated:Connect(function()
 	setPanel(false)
 end))
@@ -4523,14 +4875,14 @@ track(unloadBtn.Activated:Connect(unload))
 makeDraggable(bubble, bubble, function()
 	setPanel(not panelOpen)
 end)
- 
+
 -- =====================
 -- CONTEÚDO DAS ABAS (apenas visual)
 -- =====================
- 
+
 local aimbot = createTab("Aimbot", "grid", "Em Breve!")
 addButton(aimbot, "EM BREVE!", THEME.muted, function() end)
- 
+
 local hitbox = createTab("Hitbox", "box", "Ajuste visual local do tamanho do alvo.")
 addToggle(hitbox, "Ativar hitbox local", CFG.hitboxEnabled, function(on)
     Config.apply("hitboxEnabled", on)
@@ -4541,7 +4893,7 @@ end)
 addButton(hitbox, "Sobre a hitbox local", THEME.muted, function()
     notify("Hitbox local", "A alteração é apenas no cliente; o servidor ainda decide os acertos registrados.")
 end)
- 
+
 local prox = createTab("Prox", "box", "Hitbox proxy local posicionada no retículo.")
 addToggle(prox, "Ativar Hitbox Proxy", CFG.proxEnabled, function(on)
     Config.apply("proxEnabled", on)
@@ -4567,7 +4919,7 @@ end)
 addButton(prox, "Como funciona", THEME.muted, function()
     notify("Prox local", "Cria uma peça consultável dentro do Character do alvo e a move para o ponto central da mira. Só é reconhecida por armas que consultam peças locais do personagem; o servidor pode validar e rejeitar o acerto.")
 end)
- 
+
 local trig = createTab("Trigger", "grid", "Controles de disparo.")
 addToggle(trig, "Ativar Triggerbot", false, function(on) Config.apply("trigEnabled", on) end)
 addSlider(trig, "Delay antes do tiro", 0, 0.5, 0.05, 0.01, "s", function(v) Config.apply("trigDelay", v) end)
@@ -4582,7 +4934,7 @@ addSlider(trig, "Distância do alvo", 0, 50000, 0, 250, " studs", function(v) Co
 addToggle(trig, "Ativar Caça automática", false, function(on) Config.apply("huntEnabled", on) end)
 addSlider(trig, "Tempo por alvo", 1, 15, 4, 0.5, "s", function(v) Config.apply("huntDelay", v) end)
 addSlider(trig, "Distância do teleport", 3, 30, 6, 1, " studs", function(v) Config.apply("huntDistance", v) end)
- 
+
 local silent = createTab("Silent", "grid", "Seleção e FOV.")
 addToggle(silent, "Ativar Silent", false, function(on) Config.apply("silentEnabled", on) end)
 addDropdown(silent, "Parte do corpo", { "Head", "Neck", "Chest", "Root", "Closest" }, "Head", function(opt) Config.apply("silentPart", opt) end)
@@ -4593,7 +4945,7 @@ addSlider(silent, "Predição", 0, 0.4, 0, 0.01, "s", function(v) Config.apply("
 addToggle(silent, "Checar parede", true, function(on) Config.apply("silentWallCheck", on) end)
 addToggle(silent, "Mostrar círculo de FOV", true, function(on) Config.apply("silentShowFov", on) end)
 addToggle(silent, "Marcador no alvo", true, function(on) Config.apply("silentMarker", on) end)
- 
+
 local esp = createTab("ESP", "eye", "Elementos na tela.")
 addToggle(esp, "Ativar ESP", false, function(on) Config.apply("espEnabled", on) end)
 addSlider(esp, "Distância máxima", 0, 50000, 0, 250, " studs", function(v) Config.apply("espMaxDist", v) end)
@@ -4610,7 +4962,7 @@ addToggle(esp, "Skeleton", false, function(on) Config.apply("espSkeleton", on) e
 addToggle(esp, "Chams (Highlight)", false, function(on) Config.apply("espChams", on) end)
 addToggle(esp, "Usar cor do time", false, function(on) Config.apply("espTeamColor", on) end)
 addToggle(esp, "Mudar cor se visível", false, function(on) Config.apply("espVisCheck", on) end)
- 
+
 local mover = createTab("Mover", "box", "Movimento e posição.")
 addToggle(mover, "Ativar Fly", false, function(on) Config.apply("flyEnabled", on) end)
 addDropdown(mover, "Modo do Fly", { "Híbrido", "Livre" }, "Híbrido", function(opt) Config.apply("flyMode", opt) end)
@@ -4625,7 +4977,7 @@ addDropdown(mover, "Modo da velocidade", { "WalkSpeed", "Velocity" }, "WalkSpeed
 addSlider(mover, "Velocidade alvo", 16, 250, 60, 1, "", function(v) Config.apply("speedValue", v) end)
 addSlider(mover, "Rampa de aceleração", 0, 3, 0, 0.1, "s", function(v) Config.apply("speedRamp", v) end)
 addSlider(mover, "Multiplicador sprint", 1, 3, 1.5, 0.1, "x", function(v) Config.apply("speedSprintMult", v) end)
- 
+
 local armas = createTab("Armas", "box", "Combate e Tools.")
 addToggle(armas, "Anti-recoil", false, function(on) Config.apply("noRecoilEnabled", on) end)
 addSlider(armas, "Força do anti-recoil", 0.1, 1, 0.6, 0.05, "", function(v) Config.apply("noRecoilStrength", v) end)
@@ -4635,41 +4987,70 @@ addToggle(armas, "No Reload", false, function(on) Config.apply("noReloadEnabled"
 addSlider(armas, "Munição mantida (No Reload)", 1, 9999, 999, 50, "", function(v) Config.apply("noReloadValue", v) end)
 addButton(armas, "Clonar Tools", THEME.text, function() Weapons.cloneAll() end)
 addButton(armas, "Equipar próxima Tool", THEME.text, function() Weapons.equipNext() end)
- 
-local teleport = createTab("Teleport", "box", "Cinco destinos rápidos.")
-local tpPlayerOptions = {}
-for _, plr in ipairs(Players:GetPlayers()) do
-    if plr ~= player then tpPlayerOptions[#tpPlayerOptions + 1] = plr.Name end
-end
-table.sort(tpPlayerOptions)
-if #tpPlayerOptions == 0 then tpPlayerOptions = { "Sem jogadores" } end
-local selectedTeleportPlayer = tpPlayerOptions[1]
-addDropdown(teleport, "Jogador de destino", tpPlayerOptions, selectedTeleportPlayer, function(option)
-    selectedTeleportPlayer = option
-end)
-addButton(teleport, "1 · Teleportar ao jogador escolhido", THEME.text, function()
-    if selectedTeleportPlayer == "Sem jogadores" then
-        notify("Teleport", "Não há outro jogador no servidor.")
-    else
-        Move.tpPlayer(selectedTeleportPlayer)
+
+local teleport = createTab("Teleport", "box", "Teleport e TP Tool por clique.")
+
+-- A TP Tool é uma Tool real, local, sem Handle. Equipada, cada toque/clique
+-- usa o ponto indicado pelo mouse (também funciona com toque em dispositivos móveis).
+local function giveTPTool()
+    if not requireFeatureAccess("tptoolbreno", "TP Tool") then return end
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if not backpack then
+        notify("TP Tool", "Mochila ainda não está disponível.")
+        return
     end
-end)
-addButton(teleport, "2 · Teleportar ao mais próximo", THEME.text, function()
+    local character = LocalPlayer.Character
+    if character and character:FindFirstChild("TP Tool") then
+        notify("TP Tool", "A TP Tool já está equipada.")
+        return
+    end
+    if backpack:FindFirstChild("TP Tool") then
+        notify("TP Tool", "A TP Tool já está na sua mochila.")
+        return
+    end
+
+    local tool = Instance.new("Tool")
+    tool.Name = "TP Tool"
+    tool.ToolTip = "Equipe e toque/clique no local para teleportar."
+    tool.RequiresHandle = false
+    tool.CanBeDropped = false
+    tool.Parent = backpack
+
+    local mouse = LocalPlayer:GetMouse()
+    track(tool.Activated:Connect(function()
+        if not hasFeatureAccess("tptoolbreno") then
+            tool:Destroy()
+            notify("Acesso restrito", "TP Tool não está liberada nesta key.")
+            return
+        end
+        local hit = mouse and mouse.Hit
+        if not hit then
+            notify("TP Tool", "Não foi possível identificar o ponto tocado.")
+            return
+        end
+        local destination = hit.Position + Vector3.new(0, 3, 0)
+        Move.teleportTo(CFrame.new(destination), "TP Tool: destino alcançado.", "tptoolbreno")
+    end))
+    notify("TP Tool", "Adicionada à mochila. Equipe e toque/clique onde deseja ir.")
+end
+
+tpToolButton = addButton(teleport, "Receber TP Tool · tptoolbreno", THEME.text, giveTPTool)
+normalTeleportButtons[#normalTeleportButtons + 1] = addButton(teleport, "2 · Teleportar ao mais próximo", THEME.text, function()
     Move.tpNearest()
 end)
-addButton(teleport, "3 · Teleportar a jogador aleatório", THEME.text, function()
+normalTeleportButtons[#normalTeleportButtons + 1] = addButton(teleport, "3 · Teleportar a jogador aleatório", THEME.text, function()
     Move.tpRandom()
 end)
-addButton(teleport, "4 · Teleportar para o Spawn", THEME.text, function()
+normalTeleportButtons[#normalTeleportButtons + 1] = addButton(teleport, "4 · Teleportar para o Spawn", THEME.text, function()
     Move.tpSpawn()
 end)
-addButton(teleport, "Salvar posição atual", THEME.accent, function()
+normalTeleportButtons[#normalTeleportButtons + 1] = addButton(teleport, "Salvar posição atual", THEME.accent, function()
     Move.savePosition()
 end)
-addButton(teleport, "5 · Voltar à posição salva", THEME.text, function()
+normalTeleportButtons[#normalTeleportButtons + 1] = addButton(teleport, "5 · Voltar à posição salva", THEME.text, function()
     Move.tpSaved()
 end)
- 
+
 local temas = createTab("Temas", "gear", "Identidade Sousa Mods, cores e seleção de skins.")
 local creatorCard = frame(temas, {
     Size = UDim2.new(1, 0, 0, 62),
@@ -4688,7 +5069,7 @@ label(creatorCard, "Criador: Sousa  |  Obrigado por usar!", {
     Size = UDim2.new(1, -24, 0, 18),
     TextSize = 12, TextColor3 = THEME.muted,
 })
- 
+
 label(temas, "PERSONALIZAÇÃO DA INTERFACE", {
     Size = UDim2.new(1, 0, 0, 20), FontFace = FONT.bold,
     TextSize = 13, TextColor3 = THEME.text, LayoutOrder = 2,
@@ -4715,7 +5096,7 @@ for _, preset in ipairs(colorPresets) do
         chooseThemeColor(presetColor)
     end)
 end
- 
+
 local hexWrap = frame(temas, {
     Size = UDim2.new(1, 0, 0, 58),
     BackgroundTransparency = 1,
@@ -4774,13 +5155,13 @@ end)
 addToggle(temas, "RGB arco-íris (cor única dinâmica)", false, function(on)
     Config.apply("rgbTheme", on)
 end)
- 
+
 label(temas, "VISUALIZAR / COPIAR SKIN", {
     Size = UDim2.new(1, 0, 0, 20), FontFace = FONT.bold,
     TextSize = 13, TextColor3 = THEME.text, LayoutOrder = #temas:GetChildren(),
 })
 local selectedSkinPlayer = nil
- 
+
 local skinCard = frame(temas, {
     Size = UDim2.new(1, 0, 0, 154),
     BackgroundColor3 = THEME.card,
@@ -4847,7 +5228,7 @@ local function updateSkinPreview(name)
         local model, previewError
         local targetCharacter = target.Character
         local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
- 
+
         -- Primeira opção: clona o personagem replicado de verdade, preservando a skin usada no servidor.
         if targetCharacter then
             local originalFlags = {}
@@ -4874,7 +5255,7 @@ local function updateSkinPreview(name)
                 previewError = tostring(cloneResult)
             end
         end
- 
+
         -- Segunda opção: descrição aplicada no personagem dentro do jogo (inclui skin atual).
         if not model and targetHumanoid then
             local gotApplied, appliedDescription = pcall(function()
@@ -4887,7 +5268,7 @@ local function updateSkinPreview(name)
                 if okModel and result then model = result else previewError = tostring(result) end
             end
         end
- 
+
         -- Terceira opção: API oficial que monta o avatar completo pelo UserId.
         if not model then
             local okUserModel, result = pcall(function()
@@ -4895,7 +5276,7 @@ local function updateSkinPreview(name)
             end)
             if okUserModel and result then model = result else previewError = tostring(result) end
         end
- 
+
         -- Última opção: descrição pública do avatar.
         if not model then
             local okDescription, description = pcall(function()
@@ -4911,7 +5292,7 @@ local function updateSkinPreview(name)
                 previewError = tostring(description)
             end
         end
- 
+
         if token ~= skinLoadToken or not alive then
             if model then model:Destroy() end
             return
@@ -4920,7 +5301,7 @@ local function updateSkinPreview(name)
             skinStatus.Text = "Falha ao carregar a skin. " .. string.sub(tostring(previewError or "API indisponível"), 1, 95)
             return
         end
- 
+
         -- Remove scripts, coloca no WorldModel e espera um frame para os welds dos acessórios assentarem.
         for _, obj in ipairs(model:GetDescendants()) do
             if obj:IsA("Script") or obj:IsA("LocalScript") then
@@ -5090,7 +5471,7 @@ local function copyReplicatedAppearance(sourceCharacter, destinationCharacter, d
     if not sourceCharacter or not destinationCharacter or not destinationHumanoid then
         return false, "Personagem de origem ou destino indisponível."
     end
- 
+
     local appearanceClasses = {
         Accessory = true,
         Shirt = true,
@@ -5108,7 +5489,7 @@ local function copyReplicatedAppearance(sourceCharacter, destinationCharacter, d
             end
         end
     end
- 
+
     local sourceHead = sourceCharacter:FindFirstChild("Head")
     local destinationHead = destinationCharacter:FindFirstChild("Head")
     local faceClones = {}
@@ -5120,11 +5501,11 @@ local function copyReplicatedAppearance(sourceCharacter, destinationCharacter, d
             end
         end
     end
- 
+
     if #clones == 0 and #faceClones == 0 then
         return false, "A aparência atual não foi replicada no personagem."
     end
- 
+
     for _, item in ipairs(destinationCharacter:GetChildren()) do
         if appearanceClasses[item.ClassName] then
             pcall(function() item:Destroy() end)
@@ -5137,7 +5518,7 @@ local function copyReplicatedAppearance(sourceCharacter, destinationCharacter, d
             end
         end
     end
- 
+
     local applied = 0
     for _, clone in ipairs(clones) do
         local inserted = false
@@ -5164,7 +5545,7 @@ local function copyReplicatedAppearance(sourceCharacter, destinationCharacter, d
     end
     return applied > 0, applied
 end
- 
+
 local function applyDescriptionFallback(target, destinationHumanoid)
     local sourceHumanoid = target.Character and target.Character:FindFirstChildOfClass("Humanoid")
     local description
@@ -5183,7 +5564,7 @@ local function applyDescriptionFallback(target, destinationHumanoid)
     if not description then
         return false, "Não consegui obter a descrição da aparência."
     end
- 
+
     local lastError = "Nenhum método de aplicação disponível."
     for _, methodName in ipairs({
         "ApplyDescriptionReset",
@@ -5202,7 +5583,7 @@ local function applyDescriptionFallback(target, destinationHumanoid)
     end
     return false, lastError
 end
- 
+
 addButton(temas, "Copiar skin selecionada", THEME.accent, function()
     local target = findPlayerByName(selectedSkinPlayer)
     if not target then
@@ -5217,13 +5598,13 @@ addButton(temas, "Copiar skin selecionada", THEME.accent, function()
             notify("Skin", "Aguarde os dois personagens carregarem e tente novamente.")
             return
         end
- 
+
         local copied, result = copyReplicatedAppearance(sourceCharacter, destinationCharacter, destinationHumanoid)
         if copied then
             notify("Skin", "Skin atual copiada localmente (" .. tostring(result) .. " itens).")
             return
         end
- 
+
         local fallbackOk, fallbackResult = applyDescriptionFallback(target, destinationHumanoid)
         if fallbackOk then
             notify("Skin", "Skin aplicada pela descrição do avatar (" .. tostring(fallbackResult) .. ").")
@@ -5233,17 +5614,17 @@ addButton(temas, "Copiar skin selecionada", THEME.accent, function()
     end)
 end)
 updateSkinPreview(selectedSkinPlayer)
- 
+
 local scanner = createTab("Scanner", "box", "Diagnóstico.")
 addButton(scanner, "Diagnóstico de jogadores", THEME.text, function() Diag.report() end)
 addToggle(scanner, "Mostrar no console (F9)", false, function(on) Config.apply("scannerLog", on) Config.apply("scannerCapture", on) end)
- 
+
 local tela = createTab("Tela", "eye", "Desempenho e câmera.")
 addToggle(tela, "Limite de 120 FPS", false, function(on) Config.apply("fps120", on) end)
 addToggle(tela, "FPS máximo (teto 1000)", false, function(on) Config.apply("fpsMax", on) end)
 addToggle(tela, "Efeito tela Wide", false, function(on) Config.apply("screenStretchEnabled", on) end)
 addSlider(tela, "Intensidade Wide (FOV)", 70, 120, 100, 1, "°", function(v) Config.apply("screenStretchFov", v) end)
- 
+
 local config = createTab("Config", "gear", "Janela e sistema.")
 addToggle(config, "HUD de status no topo", true, function(on) Config.apply("hud", on) end)
 addToggle(config, "Notificações", true, function(on) Config.apply("notifications", on) end)
@@ -5261,20 +5642,20 @@ addButton(config, "Centralizar janela", THEME.text, function()
 	fitWindow(true)
 end)
 addButton(config, "Descarregar UI", THEME.danger, unload)
- 
+
 -- =====================
 -- ABA INFO: dados da licença e contador regressivo
 -- =====================
 local info = createTab("Info", "info", "Informações da licença Sousa Mods.")
 local infoCard = frame(info, {
-	Size = UDim2.new(1, 0, 0, 158),
+    Size = UDim2.new(1, 0, 0, 182),
 	BackgroundColor3 = THEME.card,
 	LayoutOrder = 1,
 })
 addCorner(infoCard, 9)
 addStroke(infoCard, THEME.stroke, 1, 0.3)
 addGradient(infoCard, THEME.card, THEME.bg, 90)
- 
+
 label(infoCard, "LICENÇA SOUSA MODS", {
 	Position = UDim2.fromOffset(13, 10),
 	Size = UDim2.new(1, -26, 0, 20),
@@ -5301,13 +5682,20 @@ local infoExpiryValue = label(infoCard, "VALIDADE: --", {
 	TextColor3 = THEME.muted,
 })
 local infoRemainingValue = label(infoCard, "TEMPO RESTANTE: --:--:--", {
-	Position = UDim2.fromOffset(13, 116),
-	Size = UDim2.new(1, -26, 0, 24),
-	TextSize = 14,
-	FontFace = FONT.bold,
-	TextColor3 = Color3.fromRGB(255, 211, 125),
+    Position = UDim2.fromOffset(13, 116),
+    Size = UDim2.new(1, -26, 0, 24),
+    TextSize = 14,
+    FontFace = FONT.bold,
+    TextColor3 = Color3.fromRGB(255, 211, 125),
 })
- 
+local infoAccessValue = label(infoCard, "ACESSO: aguardando validação", {
+    Position = UDim2.fromOffset(13, 145),
+    Size = UDim2.new(1, -26, 0, 25),
+    TextSize = 11,
+    TextColor3 = THEME.muted,
+    TextTruncate = Enum.TextTruncate.AtEnd,
+})
+
 local infoHelpCard = frame(info, {
 	Size = UDim2.new(1, 0, 0, 66),
 	BackgroundColor3 = THEME.card,
@@ -5327,7 +5715,7 @@ label(infoHelpCard, "O contador atualiza a cada segundo.", {
 	TextSize = 11,
 	TextColor3 = THEME.muted,
 })
- 
+
 local function formatKeyCountdown(seconds)
 	seconds = math.max(0, math.floor(seconds))
 	local hours = math.floor(seconds / 3600)
@@ -5335,10 +5723,26 @@ local function formatKeyCountdown(seconds)
 	local secs = seconds % 60
 	return string.format("%02d:%02d:%02d", hours, minutes, secs)
 end
- 
+
+local function permissionSummary()
+    if type(LicenseState.permissions) ~= "table" then return "ACESSO: completo" end
+    local enabled = {}
+    for name, value in pairs(LicenseState.permissions) do
+        if type(name) == "string" and value == true then
+            enabled[#enabled + 1] = name
+        elseif type(name) == "number" and type(value) == "string" then
+            enabled[#enabled + 1] = value
+        end
+    end
+    table.sort(enabled)
+    if #enabled == 0 then return "ACESSO: nenhuma função liberada" end
+    return "ACESSO: " .. table.concat(enabled, ", ")
+end
+
 local function refreshLicenseInfo()
-	if not LicenseState.valid then
-		infoKeyValue.Text = "KEY: aguardando validação"
+    if not LicenseState.valid then
+        infoAccessValue.Text = "ACESSO: aguardando validação"
+        infoKeyValue.Text = "KEY: aguardando validação"
 		infoStatusValue.Text = "STATUS: não validada"
 		infoStatusValue.TextColor3 = THEME.muted
 		infoExpiryValue.Text = "VALIDADE: --"
@@ -5346,18 +5750,20 @@ local function refreshLicenseInfo()
 		infoRemainingValue.TextColor3 = THEME.muted
 		return false
 	end
- 
+
 	infoKeyValue.Text = "KEY: " .. tostring(LicenseState.key or "--")
-	infoStatusValue.Text = "STATUS: ATIVA"
-	infoStatusValue.TextColor3 = THEME.success
- 
-	if not LicenseState.expiresAt then
+    infoStatusValue.Text = "STATUS: ATIVA"
+    infoStatusValue.TextColor3 = THEME.success
+    infoAccessValue.Text = permissionSummary()
+    infoAccessValue.TextColor3 = THEME.muted
+
+    if not LicenseState.expiresAt then
 		infoExpiryValue.Text = "VALIDADE: VITALÍCIA"
 		infoRemainingValue.Text = "TEMPO RESTANTE: VITALÍCIO"
 		infoRemainingValue.TextColor3 = THEME.success
 		return false
 	end
- 
+
 	local remaining = LicenseState.expiresAt - os.time()
 	infoExpiryValue.Text = "VENCE EM: " .. os.date("%d/%m/%Y %H:%M:%S", LicenseState.expiresAt)
 	if remaining <= 0 then
@@ -5367,25 +5773,27 @@ local function refreshLicenseInfo()
 		infoRemainingValue.TextColor3 = THEME.danger
 		return true
 	end
- 
+
 	infoRemainingValue.Text = "TEMPO RESTANTE: " .. formatKeyCountdown(remaining)
 	infoRemainingValue.TextColor3 = Color3.fromRGB(255, 211, 125)
 	return false
 end
- 
+
 -- Atualiza o contador a cada segundo e verifica alterações remotas a cada minuto.
 task.spawn(function()
 	local nextRemoteCheck = os.clock() + 60
 	while alive do
 		local expired = refreshLicenseInfo()
-		if expired then
-			LicenseState.valid = false
-			notify("Sousa Mods", "Sua licença expirou. A interface será fechada.")
+        if expired then
+            LicenseState.valid = false
+            FeatureAccess.active = false
+            FeatureAccess.permissions = nil
+            notify("Sousa Mods", "Sua licença expirou. A interface será fechada.")
 			task.wait(1)
 			if alive then unload() end
 			break
 		end
- 
+
 		if LicenseState.valid and os.clock() >= nextRemoteCheck then
 			local valid, message, reason = validarKey(LicenseState.key)
 			if not valid and reason ~= "network" then
@@ -5400,10 +5808,10 @@ task.spawn(function()
 		task.wait(1)
 	end
 end)
- 
+
 -- =====================
 -- VALIDAÇÃO + ABRIR PAINEL
--- (bloco que estava faltando no V2 — por isso ficava em "Aguardando...")
+-- Bloco final de validação e abertura do painel.
 -- =====================
 local function abrirPainel()
 	if not alive then return end
@@ -5412,39 +5820,41 @@ local function abrirPainel()
 	profileCard.Visible = true
 	mainFrame.Visible = true
 end
- 
+
 local validating = false
 track(validateBtn.Activated:Connect(function()
 	if not alive or validating then return end
 	validating = true
 	local ok, msg = validarKey(keyBox.Text)
 	if ok then
-		statusLabel.Text = msg or "OK"
-		statusLabel.TextColor3 = THEME.success
-		refreshLicenseInfo()
-		task.delay(0.15, function()
-			if alive then
-				abrirPainel()
-			end
-		end)
+        statusLabel.Text = msg or "OK"
+        statusLabel.TextColor3 = THEME.success
+        refreshLicenseInfo()
+        if refreshTabAccess then refreshTabAccess() end
+        task.delay(0.15, function()
+            if alive then
+                if refreshTabAccess then refreshTabAccess() end
+                abrirPainel()
+            end
+        end)
 	else
 		statusLabel.Text = msg or "Key inválida."
 		statusLabel.TextColor3 = THEME.danger
 		validating = false
 	end
 end))
- 
+
 -- =====================
 -- INIT
 -- =====================
 selectTab("Temas")
 fitWindow(true)
- 
+
 end)
 notify("Sousa Mods v" .. VERSION, uiOk and "Carregado com interface." or "Falha ao abrir a interface.")
- 
+
 end
- 
+
 local ok, err = xpcall(main, function(e)
     return tostring(e) .. "\n" .. tostring(debug.traceback())
 end)
