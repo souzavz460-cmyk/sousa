@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.18.7  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
+    SOUSA MODS v1.18.8  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
     Versão sem Aimbot. ESP, HUD e avisos trazidos da versão completa.
 ]]
 
@@ -22,7 +22,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.18.7"
+local VERSION = "1.18.8"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -4292,7 +4292,7 @@ local patchNotice = frame(mainBody, {
 addCorner(patchNotice, 7)
 addStroke(patchNotice, Color3.fromRGB(235, 190, 112), 1, 0.25)
 addGradient(patchNotice, Color3.fromRGB(84, 26, 25), Color3.fromRGB(25, 61, 43), 0)
-label(patchNotice, "📌  v1.18.7 PATCH  •  ASSETS 3D  •  TP TOOL  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
+label(patchNotice, "📌  v1.18.8 PATCH  •  ASSETS 3D  •  TP TOOL  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
     Position = UDim2.fromOffset(10, 0),
     Size = UDim2.new(1, -20, 1, 0),
     TextSize = 11,
@@ -4395,192 +4395,130 @@ addCorner(santaPom, 100)
 addStroke(santaPom, Color3.fromRGB(220, 229, 240), 1, 0.25)
 
 do
--- Decoração de inverno: usa os IDs Image como primários e os IDs Decal
--- correspondentes como alternativa. Não cria painéis brancos quando um asset falha.
-local SNOW_TOP = 128
-local snowH = (LAYOUT and LAYOUT.height or 620)
-local SNOW_ASSET = {
-    left = {
-        image = "rbxassetid://73904928591422", -- imageneve_monte_esquerda (Imagem)
-        decal = "rbxassetid://122584938953338", -- imageneve_monte_esquerda (Adesivo)
-    },
-    right = {
-        image = "rbxassetid://100300455829729", -- imageneve_monte_direita (Imagem)
-        decal = "rbxassetid://120501610739973", -- imageneve_monte_direita (Adesivo)
-    },
-    soft = {
-        image = "rbxassetid://100917954302801", -- imageneve_floco_macio (Imagem)
-        decal = "rbxassetid://115706041812230", -- imageneve_floco_macio (Adesivo)
-    },
-    crystal = {
-        image = "rbxassetid://82680769106853", -- imageneve_cristal (Imagem)
-        decal = "rbxassetid://70649323934075", -- imageneve_cristal (Adesivo)
-    },
+-- Decoração de inverno: IDs de ADESIVO informados pelo Sousa, usados diretamente.
+-- Não há fallback, troca por IDs de Imagem nem teste IsLoaded que esconda os assets.
+local WINTER_ASSET = {
+    crystal = "rbxassetid://70649323934075", -- cristais que caem nas laterais
+    leftSnow = "rbxassetid://122584938953338", -- neve fofa fixa na lateral esquerda
+    softParticle = "rbxassetid://115706041812230", -- partículas de neve (Adesivo)
+    rightSnow = "rbxassetid://120501610739973", -- neve fofa fixa na lateral direita
 }
+
+local function makeWinterImage(parent, name, assetId, props)
+    local defaults = {
+        Name = name,
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        Image = assetId,
+        ImageColor3 = Color3.new(1, 1, 1),
+        ImageTransparency = 0,
+        ScaleType = Enum.ScaleType.Fit,
+        ZIndex = 1,
+    }
+    for k, v in pairs(props or {}) do defaults[k] = v end
+    return make("ImageLabel", defaults, parent)
+end
 
 local function panelHeight()
     local h = 0
     pcall(function() h = mainBody.AbsoluteSize.Y end)
-    if type(h) ~= "number" or h < SNOW_TOP + 20 then
+    if type(h) ~= "number" or h < 180 then
         h = (LAYOUT and LAYOUT.height) or 620
     end
     return h
 end
 
-local function imageLoaded(imageObject)
-    local loaded = false
-    pcall(function() loaded = imageObject.IsLoaded end)
-    return loaded == true
-end
+local snowH = panelHeight()
 
-local function bindRobloxImage(imageObject, assetPair, glyphFallback)
-    task.spawn(function()
-        local candidates = { assetPair.image, assetPair.decal }
-        for _, assetId in ipairs(candidates) do
-            if not alive or not imageObject.Parent then return end
-            imageObject.Image = assetId
-            for _ = 1, 40 do
-                if not alive or not imageObject.Parent then return end
-                if imageLoaded(imageObject) then
-                    if glyphFallback and glyphFallback.Parent then
-                        glyphFallback.Visible = false
-                    end
-                    return
-                end
-                task.wait(0.2)
-            end
-        end
-
-        -- Sem imagem disponível: não desenha retângulo de fallback.
-        imageObject.ImageTransparency = 1
-        if glyphFallback and glyphFallback.Parent then
-            glyphFallback.Visible = true
-        else
-            imageObject.Visible = false
-        end
-        warn("[" .. BRAND .. "] não foi possível carregar os IDs de imagem: "
-            .. tostring(assetPair.image) .. " / " .. tostring(assetPair.decal))
-    end)
-end
-
--- Montanhas nas duas laterais inferiores do painel, sem caixas ou contornos extras.
-local leftSnowImg = make("ImageLabel", {
-    Name = "SnowLeftMountain",
+-- Neve fofa fica nas laterais do painel, como filhos de mainBody/sidebar,
+-- nunca dentro das páginas roláveis das abas.
+local leftSnowImg = makeWinterImage(mainBody, "SnowSoftLeftSide", WINTER_ASSET.leftSnow, {
     AnchorPoint = Vector2.new(0, 1),
-    Position = UDim2.new(0, SIDE + 1, 1, -4),
-    Size = UDim2.fromOffset(118, 150),
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    ScaleType = Enum.ScaleType.Fit,
-    Image = SNOW_ASSET.left.image,
-    ImageTransparency = 0,
-    ImageColor3 = Color3.new(1, 1, 1),
-    ZIndex = 2,
-}, mainBody)
-
-local rightSnowImg = make("ImageLabel", {
-    Name = "SnowRightMountain",
+    Position = UDim2.new(0, -5, 1, 2),
+    Size = UDim2.fromOffset(112, 142),
+    ZIndex = 1,
+})
+local rightSnowImg = makeWinterImage(mainBody, "SnowSoftRightSide", WINTER_ASSET.rightSnow, {
     AnchorPoint = Vector2.new(1, 1),
-    Position = UDim2.new(1, -2, 1, -4),
-    Size = UDim2.fromOffset(118, 150),
-    BackgroundTransparency = 1,
-    BorderSizePixel = 0,
-    ScaleType = Enum.ScaleType.Fit,
-    Image = SNOW_ASSET.right.image,
-    ImageTransparency = 0,
-    ImageColor3 = Color3.new(1, 1, 1),
-    ZIndex = 2,
-}, mainBody)
+    Position = UDim2.new(1, 5, 1, 2),
+    Size = UDim2.fromOffset(112, 142),
+    ZIndex = 1,
+})
 
-bindRobloxImage(leftSnowImg, SNOW_ASSET.left, nil)
-bindRobloxImage(rightSnowImg, SNOW_ASSET.right, nil)
-
--- Flocos e cristais usam os dois tipos de ativo como alternativas.
-local snowflakes = {}
+-- Flocos macios e cristais caem em duas faixas estreitas nas bordas do painel.
+-- Isso mantém a decoração fora do miolo dos controles e fora das abas roláveis.
+local winterParticles = {}
 do
-    local rng = Random.new(os.clock() * 1000)
-    local layers = {
-        { size = {9, 13},  speed = {55, 80}, alpha = {10, 25}, asset = SNOW_ASSET.soft,    glyph = "❄", amp = {2, 5},  count = 18 },
-        { size = {14, 19}, speed = {35, 55}, alpha = {12, 30}, asset = SNOW_ASSET.soft,    glyph = "❄", amp = {4, 9},  count = 14 },
-        { size = {20, 29}, speed = {20, 34}, alpha = {15, 32}, asset = SNOW_ASSET.crystal, glyph = "✦", amp = {6, 12}, count = 6  },
-    }
-    local n = 0
-    for _, layer in ipairs(layers) do
-        for _ = 1, layer.count do
-            n = n + 1
-            local size = rng:NextInteger(layer.size[1], layer.size[2])
-            local baseAlpha = rng:NextInteger(layer.alpha[1], layer.alpha[2]) / 100
-            local flake = make("ImageLabel", {
-                Name = layer.asset == SNOW_ASSET.crystal and "CrystalParticle" or "SnowParticle",
+    local rng = Random.new(math.floor(os.clock() * 100000) % 2147483647)
+    local function addFallingParticle(assetId, name, count, minSize, maxSize, minSpeed, maxSpeed, minAlpha, maxAlpha)
+        for i = 1, count do
+            local size = rng:NextInteger(minSize, maxSize)
+            local side = (i % 2 == 0) and "left" or "right"
+            local image = makeWinterImage(mainBody, name, assetId, {
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Size = UDim2.fromOffset(size, size),
-                BackgroundTransparency = 1,
-                BorderSizePixel = 0,
-                Image = layer.asset.image,
-                ImageTransparency = baseAlpha,
-                ImageColor3 = Color3.new(1, 1, 1),
-                ZIndex = 8,
-            }, mainBody)
-            local glyph = make("TextLabel", {
-                Name = "ParticleFallback",
-                BackgroundTransparency = 1,
-                BorderSizePixel = 0,
-                Size = UDim2.fromScale(1, 1),
-                Text = layer.glyph,
-                TextScaled = true,
-                TextColor3 = Color3.fromRGB(220, 241, 255),
-                TextStrokeColor3 = Color3.fromRGB(105, 160, 210),
-                TextStrokeTransparency = 0.35,
-                TextTransparency = 0.04,
-                Font = Enum.Font.SourceSansBold,
-                Visible = true,
-                ZIndex = 9,
-            }, flake)
-            bindRobloxImage(flake, layer.asset, glyph)
-            snowflakes[#snowflakes + 1] = {
-                gui = flake,
-                left = n % 2 == 0,
-                base = rng:NextInteger(8, 48),
-                amp = rng:NextInteger(layer.amp[1], layer.amp[2]),
+                ImageTransparency = rng:NextInteger(minAlpha, maxAlpha) / 100,
+                ZIndex = 1,
+            })
+            winterParticles[#winterParticles + 1] = {
+                gui = image,
+                side = side,
+                y = rng:NextNumber(22, snowH),
+                speed = rng:NextNumber(minSpeed, maxSpeed),
+                drift = rng:NextNumber(2, 7),
                 phase = rng:NextNumber(0, math.pi * 2),
-                freq = rng:NextNumber(0.6, 1.6),
-                speed = rng:NextInteger(layer.speed[1], layer.speed[2]),
-                y = rng:NextInteger(SNOW_TOP, math.max(SNOW_TOP, snowH)),
+                frequency = rng:NextNumber(0.7, 1.7),
+                rotation = rng:NextNumber(0, 360),
+                rotationSpeed = rng:NextNumber(-42, 42),
             }
         end
     end
+
+    -- Flocos delicados usam exatamente o adesivo 115706041812230.
+    addFallingParticle(WINTER_ASSET.softParticle, "SoftSnowParticle", 20, 8, 14, 28, 48, 12, 30)
+    -- Cristais maiores usam exatamente o adesivo 70649323934075.
+    addFallingParticle(WINTER_ASSET.crystal, "FallingCrystalParticle", 14, 12, 20, 20, 36, 5, 22)
 end
 
-local function updateSnowLayout()
+local function updateWinterLayout()
     snowH = panelHeight()
-    local sideHeight = math.min(170, math.max(105, snowH * 0.28))
-    leftSnowImg.Size = UDim2.fromOffset(sideHeight * 0.78, sideHeight)
-    rightSnowImg.Size = UDim2.fromOffset(sideHeight * 0.78, sideHeight)
+    local sideHeight = math.clamp(snowH * 0.24, 112, 158)
+    local sideWidth = math.clamp(sideHeight * 0.82, 88, 126)
+    leftSnowImg.Size = UDim2.fromOffset(sideWidth, sideHeight)
+    rightSnowImg.Size = UDim2.fromOffset(sideWidth, sideHeight)
 end
 
-track(mainBody:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateSnowLayout))
-task.defer(updateSnowLayout)
+track(mainBody:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateWinterLayout))
+task.defer(updateWinterLayout)
 
 task.spawn(function()
     while alive and mainBody.Parent do
         local dt = RunService.Heartbeat:Wait()
-        if dt > 0.1 then dt = 0.1 end
-        local bottom = snowH + 12
-        local sideX = math.max(SIDE + 5, 12)
-        local contentWidth = math.max(mainBody.AbsoluteSize.X - SIDE - 12, 80)
-        for _, particle in ipairs(snowflakes) do
+        dt = math.min(dt, 0.1)
+        local width = mainBody.AbsoluteSize.X
+        local bottom = snowH + 16
+        for _, particle in ipairs(winterParticles) do
             local gui = particle.gui
-            if gui.Parent then
+            if gui and gui.Parent then
                 particle.y = particle.y + particle.speed * dt
-                particle.phase = particle.phase + particle.freq * dt
+                particle.phase = particle.phase + particle.frequency * dt
+                particle.rotation = particle.rotation + particle.rotationSpeed * dt
                 if particle.y > bottom then
-                    particle.y = SNOW_TOP - 8
+                    particle.y = 18
                     particle.phase = math.random() * math.pi * 2
                 end
-                local drift = math.sin(particle.phase) * particle.amp
-                local x = particle.left and (sideX + particle.base + drift)
-                    or (SIDE + contentWidth - particle.base - drift)
+
+                local sway = math.sin(particle.phase) * particle.drift
+                local x
+                if particle.side == "left" then
+                    -- Margem exterior da barra lateral, sem atravessar os botões.
+                    x = math.max(3, SIDE - 5 + sway)
+                else
+                    -- Margem exterior direita da janela.
+                    x = math.max(SIDE + 24, width - 8 + sway)
+                end
                 gui.Position = UDim2.fromOffset(x, particle.y)
+                gui.Rotation = particle.rotation
             end
         end
     end
