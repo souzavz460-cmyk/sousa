@@ -1,5 +1,5 @@
 --[[
-    SOUSA MODS v1.18.6  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
+    SOUSA MODS v1.18.7  (Luau, mobile UI) - RGB / FPS / Skin / Prox Patch
     Versão sem Aimbot. ESP, HUD e avisos trazidos da versão completa.
 ]]
 
@@ -22,7 +22,7 @@ if not LocalPlayer then
     LocalPlayer = Players.LocalPlayer
 end
 
-local VERSION = "1.18.6"
+local VERSION = "1.18.7"
 local BRAND = "Sousa Mods"
 local unpack = table.unpack or unpack
 local function pack(...) return { n = select("#", ...), ... } end
@@ -1532,10 +1532,10 @@ function Overlay.build()
         return f, outline(f, color, 1.5)
     end
     local function dot(color)
-        local f = mk("Frame", { Name = "Mark", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(10, 10),
+        local f = mk("Frame", { Name = "Mark", AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(18, 18),
                                 BackgroundColor3 = color, BorderSizePixel = 0, Visible = false }, UI.overlay)
         roundFull(f)
-        outline(f, Color3.fromRGB(0, 0, 0), 1.5)
+        outline(f, Color3.fromRGB(0, 0, 0), 2.5)
         return f
     end
     Overlay.silentCircle, Overlay.silentStroke = circle(Color3.fromRGB(255, 120, 120))
@@ -2959,7 +2959,7 @@ genv.SousaMods = {
 -- ============================================================
 -- Interface (Sousa UI 1.18.4)
 -- ============================================================
-local uiOk = safe("interface v1.18.6", function()
+local uiOk = safe("interface v1.18.7", function()
 local unloadMods = unload
 
 -- Sousa Mods UI · Luau puro · foco mobile
@@ -3726,17 +3726,8 @@ local function makeWindow(name, width, height)
 	})
 	addCorner(body, 14)
 	addGradient(body, THEME.window, THEME.sidebar, 90)
-	addStroke(body, THEME.stroke, 1, 0.2)
-    local warmEdge = addStroke(body, Color3.fromRGB(255, 222, 173), 2, 0.62)
-    task.spawn(function()
-        while alive and warmEdge.Parent do
-            tween(warmEdge, 1.15, { Transparency = 0.34 }, Enum.EasingStyle.Sine)
-            task.wait(1.15)
-            if not alive or not warmEdge.Parent then break end
-            tween(warmEdge, 1.15, { Transparency = 0.68 }, Enum.EasingStyle.Sine)
-            task.wait(1.15)
-        end
-    end)
+	-- Contorno discreto escuro; sem borda branca/dourada animada.
+	addStroke(body, THEME.stroke, 1, 0.25)
 	return root, body, make("UIScale", {}, root)
 end
 
@@ -4301,7 +4292,7 @@ local patchNotice = frame(mainBody, {
 addCorner(patchNotice, 7)
 addStroke(patchNotice, Color3.fromRGB(235, 190, 112), 1, 0.25)
 addGradient(patchNotice, Color3.fromRGB(84, 26, 25), Color3.fromRGB(25, 61, 43), 0)
-label(patchNotice, "📌  v1.18.6 PATCH  •  ASSETS 3D  •  TP TOOL  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
+label(patchNotice, "📌  v1.18.7 PATCH  •  ASSETS 3D  •  TP TOOL  •  RGB LEVE  •  FPS MÁXIMO  •  SKIN FIX  •  PROX LOCAL  •  NATAL", {
     Position = UDim2.fromOffset(10, 0),
     Size = UDim2.new(1, -20, 1, 0),
     TextSize = 11,
@@ -4404,18 +4395,27 @@ addCorner(santaPom, 100)
 addStroke(santaPom, Color3.fromRGB(220, 229, 240), 1, 0.25)
 
 do
--- Decoração de inverno: mantém os quatro IDs originais do Roblox.
--- As imagens ficam visíveis enquanto carregam; símbolos/gradientes servem de fallback
--- caso o asset esteja privado, pendente de aprovação ou não seja disponibilizado pelo cliente.
+-- Decoração de inverno: usa os IDs Image como primários e os IDs Decal
+-- correspondentes como alternativa. Não cria painéis brancos quando um asset falha.
 local SNOW_TOP = 128
 local snowH = (LAYOUT and LAYOUT.height or 620)
--- IDs do tipo Imagem (não os uploads duplicados do tipo Adesivo).
--- Montanha esquerda/direita ficam nas bordas; floco e cristal são partículas.
 local SNOW_ASSET = {
-    left    = "rbxassetid://73904928591422",  -- imageneve_monte_esquerda
-    right   = "rbxassetid://100300455829729", -- imageneve_monte_direita
-    soft    = "rbxassetid://100917954302801", -- imageneve_floco_macio
-    crystal = "rbxassetid://82680769106853",  -- imageneve_cristal
+    left = {
+        image = "rbxassetid://73904928591422", -- imageneve_monte_esquerda (Imagem)
+        decal = "rbxassetid://122584938953338", -- imageneve_monte_esquerda (Adesivo)
+    },
+    right = {
+        image = "rbxassetid://100300455829729", -- imageneve_monte_direita (Imagem)
+        decal = "rbxassetid://120501610739973", -- imageneve_monte_direita (Adesivo)
+    },
+    soft = {
+        image = "rbxassetid://100917954302801", -- imageneve_floco_macio (Imagem)
+        decal = "rbxassetid://115706041812230", -- imageneve_floco_macio (Adesivo)
+    },
+    crystal = {
+        image = "rbxassetid://82680769106853", -- imageneve_cristal (Imagem)
+        decal = "rbxassetid://70649323934075", -- imageneve_cristal (Adesivo)
+    },
 }
 
 local function panelHeight()
@@ -4427,102 +4427,82 @@ local function panelHeight()
     return h
 end
 
-local function sideFallback(name, fromLeft)
-    local fallback = frame(mainBody, {
-        Name = name,
-        Position = fromLeft and UDim2.fromOffset(SIDE + 2, SNOW_TOP) or UDim2.new(1, -48, 0, SNOW_TOP),
-        Size = UDim2.new(0, 48, 1, -SNOW_TOP),
-        BackgroundColor3 = Color3.fromRGB(215, 235, 255),
-        BackgroundTransparency = 0.18,
-        ZIndex = 5,
-    })
-    make("UIGradient", {
-        Transparency = fromLeft
-            and NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.08), NumberSequenceKeypoint.new(1, 1) })
-            or NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.08) }),
-    }, fallback)
-    return fallback
+local function imageLoaded(imageObject)
+    local loaded = false
+    pcall(function() loaded = imageObject.IsLoaded end)
+    return loaded == true
 end
 
-local leftFallback = sideFallback("SnowLeftFallback", true)
-local rightFallback = sideFallback("SnowRightFallback", false)
+local function bindRobloxImage(imageObject, assetPair, glyphFallback)
+    task.spawn(function()
+        local candidates = { assetPair.image, assetPair.decal }
+        for _, assetId in ipairs(candidates) do
+            if not alive or not imageObject.Parent then return end
+            imageObject.Image = assetId
+            for _ = 1, 40 do
+                if not alive or not imageObject.Parent then return end
+                if imageLoaded(imageObject) then
+                    if glyphFallback and glyphFallback.Parent then
+                        glyphFallback.Visible = false
+                    end
+                    return
+                end
+                task.wait(0.2)
+            end
+        end
 
+        -- Sem imagem disponível: não desenha retângulo de fallback.
+        imageObject.ImageTransparency = 1
+        if glyphFallback and glyphFallback.Parent then
+            glyphFallback.Visible = true
+        else
+            imageObject.Visible = false
+        end
+        warn("[" .. BRAND .. "] não foi possível carregar os IDs de imagem: "
+            .. tostring(assetPair.image) .. " / " .. tostring(assetPair.decal))
+    end)
+end
+
+-- Montanhas nas duas laterais inferiores do painel, sem caixas ou contornos extras.
 local leftSnowImg = make("ImageLabel", {
-    Name = "SnowLeftAsset",
-    AnchorPoint = Vector2.new(0, 0),
-    Position = UDim2.fromOffset(SIDE + 2, SNOW_TOP),
-    Size = UDim2.new(0, 48, 1, -SNOW_TOP),
+    Name = "SnowLeftMountain",
+    AnchorPoint = Vector2.new(0, 1),
+    Position = UDim2.new(0, SIDE + 1, 1, -4),
+    Size = UDim2.fromOffset(118, 150),
     BackgroundTransparency = 1,
-    ScaleType = Enum.ScaleType.Stretch,
-    Image = SNOW_ASSET.left,
+    BorderSizePixel = 0,
+    ScaleType = Enum.ScaleType.Fit,
+    Image = SNOW_ASSET.left.image,
     ImageTransparency = 0,
     ImageColor3 = Color3.new(1, 1, 1),
-    ZIndex = 6,
+    ZIndex = 2,
 }, mainBody)
 
 local rightSnowImg = make("ImageLabel", {
-    Name = "SnowRightAsset",
-    AnchorPoint = Vector2.new(1, 0),
-    Position = UDim2.new(1, 0, 0, SNOW_TOP),
-    Size = UDim2.new(0, 48, 1, -SNOW_TOP),
+    Name = "SnowRightMountain",
+    AnchorPoint = Vector2.new(1, 1),
+    Position = UDim2.new(1, -2, 1, -4),
+    Size = UDim2.fromOffset(118, 150),
     BackgroundTransparency = 1,
-    ScaleType = Enum.ScaleType.Stretch,
-    Image = SNOW_ASSET.right,
+    BorderSizePixel = 0,
+    ScaleType = Enum.ScaleType.Fit,
+    Image = SNOW_ASSET.right.image,
     ImageTransparency = 0,
     ImageColor3 = Color3.new(1, 1, 1),
-    ZIndex = 6,
+    ZIndex = 2,
 }, mainBody)
 
--- IsLoaded é observado diretamente na imagem. Não escondemos o asset por causa
--- de falhas do PreloadAsync, que podem variar entre executores.
-local function bindImageFallback(imageObject, fallbackObject, assetId)
-    local settled = false
-    local function checkLoaded()
-        local loaded = false
-        local ok = pcall(function() loaded = imageObject.IsLoaded end)
-        if ok and loaded then
-            settled = true
-            if fallbackObject and fallbackObject.Parent then
-                fallbackObject.Visible = false
-            end
-        end
-    end
+bindRobloxImage(leftSnowImg, SNOW_ASSET.left, nil)
+bindRobloxImage(rightSnowImg, SNOW_ASSET.right, nil)
 
-    local okSignal, signal = pcall(function()
-        return imageObject:GetPropertyChangedSignal("IsLoaded")
-    end)
-    if okSignal and signal then
-        track(signal:Connect(checkLoaded))
-    end
-
-    task.spawn(function()
-        for _ = 1, 48 do
-            if not alive or not imageObject.Parent then return end
-            checkLoaded()
-            if settled then return end
-            task.wait(0.25)
-        end
-        if not settled then
-            if fallbackObject and fallbackObject.Parent then
-                fallbackObject.Visible = true
-            end
-            warn("[" .. BRAND .. "] asset visual não carregou: " .. tostring(assetId)
-                .. ". Confira se o ID é de uma imagem aprovada e acessível ao jogo.")
-        end
-    end)
-end
-
-bindImageFallback(leftSnowImg, leftFallback, SNOW_ASSET.left)
-bindImageFallback(rightSnowImg, rightFallback, SNOW_ASSET.right)
-
--- Neve caindo em três camadas. Os glifos ficam visíveis até o asset correspondente carregar.
+-- Flocos e cristais usam os dois tipos de ativo como alternativas.
 local snowflakes = {}
 do
     local rng = Random.new(os.clock() * 1000)
     local layers = {
-        { size = {9, 13},  speed = {55, 80}, alpha = {10, 25}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {2, 5},  count = 18 },
-        { size = {14, 19}, speed = {35, 55}, alpha = {12, 30}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {4, 9},  count = 14 },
-        { size = {20, 29}, speed = {20, 34}, alpha = {15, 32}, img = SNOW_ASSET.crystal, glyph = "✦", amp = {6, 12}, count = 6  },
+        { size = {9, 13},  speed = {55, 80}, alpha = {10, 25}, asset = SNOW_ASSET.soft,    glyph = "❄", amp = {2, 5},  count = 18 },
+        { size = {14, 19}, speed = {35, 55}, alpha = {12, 30}, asset = SNOW_ASSET.soft,    glyph = "❄", amp = {4, 9},  count = 14 },
+        { size = {20, 29}, speed = {20, 34}, alpha = {15, 32}, asset = SNOW_ASSET.crystal, glyph = "✦", amp = {6, 12}, count = 6  },
     }
     local n = 0
     for _, layer in ipairs(layers) do
@@ -4531,11 +4511,12 @@ do
             local size = rng:NextInteger(layer.size[1], layer.size[2])
             local baseAlpha = rng:NextInteger(layer.alpha[1], layer.alpha[2]) / 100
             local flake = make("ImageLabel", {
-                Name = layer.img == SNOW_ASSET.crystal and "CrystalParticle" or "SnowParticle",
+                Name = layer.asset == SNOW_ASSET.crystal and "CrystalParticle" or "SnowParticle",
                 AnchorPoint = Vector2.new(0.5, 0.5),
                 Size = UDim2.fromOffset(size, size),
                 BackgroundTransparency = 1,
-                Image = layer.img,
+                BorderSizePixel = 0,
+                Image = layer.asset.image,
                 ImageTransparency = baseAlpha,
                 ImageColor3 = Color3.new(1, 1, 1),
                 ZIndex = 8,
@@ -4543,6 +4524,7 @@ do
             local glyph = make("TextLabel", {
                 Name = "ParticleFallback",
                 BackgroundTransparency = 1,
+                BorderSizePixel = 0,
                 Size = UDim2.fromScale(1, 1),
                 Text = layer.glyph,
                 TextScaled = true,
@@ -4554,11 +4536,11 @@ do
                 Visible = true,
                 ZIndex = 9,
             }, flake)
-            bindImageFallback(flake, glyph, layer.img)
+            bindRobloxImage(flake, layer.asset, glyph)
             snowflakes[#snowflakes + 1] = {
                 gui = flake,
                 left = n % 2 == 0,
-                base = rng:NextInteger(8, 34),
+                base = rng:NextInteger(8, 48),
                 amp = rng:NextInteger(layer.amp[1], layer.amp[2]),
                 phase = rng:NextNumber(0, math.pi * 2),
                 freq = rng:NextNumber(0.6, 1.6),
@@ -4571,13 +4553,9 @@ end
 
 local function updateSnowLayout()
     snowH = panelHeight()
-    local height = math.max(0, snowH - SNOW_TOP)
-    leftFallback.Size = UDim2.new(0, 48, 0, height)
-    rightFallback.Position = UDim2.new(1, -48, 0, SNOW_TOP)
-    rightFallback.Size = UDim2.new(0, 48, 0, height)
-    leftSnowImg.Size = UDim2.new(0, 48, 0, height)
-    rightSnowImg.Position = UDim2.new(1, 0, 0, SNOW_TOP)
-    rightSnowImg.Size = UDim2.new(0, 48, 0, height)
+    local sideHeight = math.min(170, math.max(105, snowH * 0.28))
+    leftSnowImg.Size = UDim2.fromOffset(sideHeight * 0.78, sideHeight)
+    rightSnowImg.Size = UDim2.fromOffset(sideHeight * 0.78, sideHeight)
 end
 
 track(mainBody:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateSnowLayout))
@@ -4588,6 +4566,8 @@ task.spawn(function()
         local dt = RunService.Heartbeat:Wait()
         if dt > 0.1 then dt = 0.1 end
         local bottom = snowH + 12
+        local sideX = math.max(SIDE + 5, 12)
+        local contentWidth = math.max(mainBody.AbsoluteSize.X - SIDE - 12, 80)
         for _, particle in ipairs(snowflakes) do
             local gui = particle.gui
             if gui.Parent then
@@ -4597,8 +4577,10 @@ task.spawn(function()
                     particle.y = SNOW_TOP - 8
                     particle.phase = math.random() * math.pi * 2
                 end
-                local x = particle.base + math.sin(particle.phase) * particle.amp
-                gui.Position = UDim2.new(particle.left and 0 or 1, particle.left and x or -x, 0, particle.y)
+                local drift = math.sin(particle.phase) * particle.amp
+                local x = particle.left and (sideX + particle.base + drift)
+                    or (SIDE + contentWidth - particle.base - drift)
+                gui.Position = UDim2.fromOffset(x, particle.y)
             end
         end
     end
@@ -4950,7 +4932,30 @@ addToggle(trig, "Ativar Caça automática", false, function(on) Config.apply("hu
 addSlider(trig, "Tempo por alvo", 1, 15, 4, 0.5, "s", function(v) Config.apply("huntDelay", v) end)
 addSlider(trig, "Distância do teleport", 3, 30, 6, 1, " studs", function(v) Config.apply("huntDistance", v) end)
 
-local silent = createTab("Silent", "grid", "Seleção e FOV.")
+local silent = createTab("Silent", "grid", "Seleção, FOV e orientação.")
+local silentTips = frame(silent, {
+    Size = UDim2.new(1, 0, 0, 62),
+    BackgroundColor3 = THEME.card,
+    BackgroundTransparency = 0.12,
+    LayoutOrder = 1,
+})
+addCorner(silentTips, 7)
+addStroke(silentTips, THEME.stroke, 1, 0.45)
+label(silentTips, "DICAS DO SILENT", {
+    Position = UDim2.fromOffset(10, 6),
+    Size = UDim2.new(1, -20, 0, 16),
+    FontFace = FONT.bold,
+    TextSize = 11,
+    TextColor3 = THEME.accent,
+})
+label(silentTips, "Ajuste o FOV e o centro da mira. Predição ajuda a acompanhar movimento; Checar parede filtra alvos sem visibilidade. O servidor do jogo continua validando os acertos.", {
+    Position = UDim2.fromOffset(10, 23),
+    Size = UDim2.new(1, -20, 0, 34),
+    TextSize = 10,
+    TextWrapped = true,
+    TextYAlignment = Enum.TextYAlignment.Top,
+    TextColor3 = THEME.muted,
+})
 addToggle(silent, "Ativar Silent", false, function(on) Config.apply("silentEnabled", on) end)
 addDropdown(silent, "Parte do corpo", { "Head", "Neck", "Chest", "Root", "Closest" }, "Head", function(opt) Config.apply("silentPart", opt) end)
 addSlider(silent, "FOV", 20, 800, 200, 10, "px", function(v) Config.apply("silentFov", v) end)
