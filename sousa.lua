@@ -4170,27 +4170,59 @@ do
 -- Neve fofa acumulada nas duas laterais: adesivos enviados pelo próprio usuário (Roblox Imagem), cobrindo toda a altura do painel.
 local SNOW_TOP = 128
 local snowH = (LAYOUT and LAYOUT.height or 620)
+local ContentProvider = game:GetService("ContentProvider")
+local SNOW_ASSET = {
+    left    = "rbxassetid://122584938953338",
+    right   = "rbxassetid://120501610739973",
+    soft    = "rbxassetid://115706041812230",
+    crystal = "rbxassetid://70649323934075",
+}
+-- Cada imagem tem um desenho de reserva: se o asset não carregar, a decoração continua aparecendo.
+local snowConsumers = {}  -- [assetId] = { função(ok) ... }
+local function onSnowAsset(id, fn)
+    snowConsumers[id] = snowConsumers[id] or {}
+    table.insert(snowConsumers[id], fn)
+end
+ 
+local function bankFallback(parent, fromLeft)
+    local f = frame(parent, {
+        BackgroundColor3 = Color3.fromRGB(240, 247, 255), BackgroundTransparency = 0,
+        Size = UDim2.fromScale(1, 1), ZIndex = 1, Visible = false,
+    })
+    make("UIGradient", {
+        Transparency = fromLeft
+            and NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(1, 1) })
+            or  NumberSequence.new({ NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(1, 0.3) }),
+    }, f)
+    return f
+end
+ 
 local leftSnowImg = make("ImageLabel", {
     AnchorPoint = Vector2.new(0, 0), Position = UDim2.fromOffset(0, SNOW_TOP),
     Size = UDim2.new(0, 36, 0, math.max(0, snowH - SNOW_TOP)),
     BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Stretch,
-    Image = "rbxassetid://122584938953338", ZIndex = 5,
+    Image = SNOW_ASSET.left, ZIndex = 5,
 }, mainBody)
 local rightSnowImg = make("ImageLabel", {
     AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, 0, 0, SNOW_TOP),
     Size = UDim2.new(0, 36, 0, math.max(0, snowH - SNOW_TOP)),
     BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Stretch,
-    Image = "rbxassetid://120501610739973", ZIndex = 5,
+    Image = SNOW_ASSET.right, ZIndex = 5,
 }, mainBody)
+do
+    local lf, rf = bankFallback(leftSnowImg, true), bankFallback(rightSnowImg, false)
+    onSnowAsset(SNOW_ASSET.left,  function(ok) leftSnowImg.ImageTransparency  = ok and 0 or 1; lf.Visible = not ok end)
+    onSnowAsset(SNOW_ASSET.right, function(ok) rightSnowImg.ImageTransparency = ok and 0 or 1; rf.Visible = not ok end)
+end
  
 -- Neve caindo em 3 camadas de profundidade, usando os adesivos enviados (macio e cristal): longe = miúda e rápida, perto = grande e lenta.
 local snowflakes = {}
 do
     local rng = Random.new(os.clock() * 1000)
     local layers = {
-        { size = {8, 12},  speed = {55, 80}, alpha = {10, 25}, img = "rbxassetid://115706041812230",    amp = {2, 5},  count = 18 },
-        { size = {14, 18}, speed = {35, 55}, alpha = {15, 35}, img = "rbxassetid://115706041812230",    amp = {4, 9},  count = 14 },
-        { size = {20, 28}, speed = {20, 34}, alpha = {20, 40}, img = "rbxassetid://70649323934075", amp = {6, 12}, count = 6  },
+        { size = {8, 12},  speed = {55, 80}, alpha = {10, 25}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {2, 5},  count = 18 },
+        { size = {14, 18}, speed = {35, 55}, alpha = {15, 35}, img = SNOW_ASSET.soft,    glyph = "❄", amp = {4, 9},  count = 14 },
+        { size = {20, 28}, speed = {20, 34}, alpha = {20, 40}, img = SNOW_ASSET.crystal, glyph = "✦", amp = {6, 12}, count = 6  },
     }
     local n = 0
     for _, L in ipairs(layers) do
@@ -4205,6 +4237,16 @@ do
                 ImageTransparency = rng:NextInteger(L.alpha[1], L.alpha[2]) / 100,
                 ZIndex = 8,
             }, mainBody)
+            local baseAlpha = flake.ImageTransparency
+            local glyph = make("TextLabel", {
+                BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1),
+                Text = L.glyph, TextScaled = true, TextColor3 = Color3.fromRGB(235, 245, 255),
+                TextTransparency = baseAlpha, Font = Enum.Font.SourceSans, Visible = false, ZIndex = 1,
+            }, flake)
+            onSnowAsset(L.img, function(ok)
+                flake.ImageTransparency = ok and baseAlpha or 1
+                glyph.Visible = not ok
+            end)
             snowflakes[#snowflakes + 1] = {
                 gui = flake, left = n % 2 == 0,
                 base = rng:NextInteger(6, 30),
@@ -4216,6 +4258,38 @@ do
             }
         end
     end
+end
+ 
+-- Confere se cada asset da neve/cristal realmente carrega; se não, usa o desenho de reserva e avisa no console.
+for id, consumers in pairs(snowConsumers) do
+    local probe = Instance.new("ImageLabel")
+    probe.Image = id
+    local settled = false
+    local function apply(ok)
+        for _, fn in ipairs(consumers) do pcall(fn, ok) end
+    end
+    task.spawn(function()
+        local called = pcall(function()
+            ContentProvider:PreloadAsync({ probe }, function(_, status)
+                local ok = status == Enum.AssetFetchStatus.Success
+                if not ok then
+                    warn("[" .. BRAND .. "] imagem da decoração não carregou: " .. tostring(id)
+                        .. " (confira se é o ID da IMAGEM, não do Decal, e se está aprovada)")
+                end
+                settled = true
+                apply(ok)
+            end)
+        end)
+        if not called and not settled then settled = true; apply(false) end
+        pcall(function() probe:Destroy() end)
+    end)
+    task.delay(8, function()
+        if not settled then
+            settled = true
+            warn("[" .. BRAND .. "] tempo esgotado carregando " .. tostring(id) .. "; usando desenho de reserva.")
+            apply(false)
+        end
+    end)
 end
  
 task.spawn(function()
@@ -4280,6 +4354,17 @@ local pages = frame(mainBody, {
 local tabs = {}
 local tabCount = 0
 local currentTab = nil
+local tabCanvasBottom = 0
+ 
+-- Ordem visual das abas na barra lateral (independe da ordem em que o código as cria).
+-- Abas fora da lista (se surgirem novas) entram depois, na ordem de criação.
+local TAB_ORDER = {
+	"Aimbot", "Silent", "ESP", "Trigger", "Teleport", "Mover",
+	"Prox", "Hitbox", "Armas", "Scanner", "Tela", "Temas", "Config",
+	"Info",
+}
+local tabSlot = {}
+for i, n in ipairs(TAB_ORDER) do tabSlot[n] = i end
  
 local function selectTab(name)
 	local tab = tabs[name]
@@ -4304,8 +4389,9 @@ local function selectTab(name)
 end
  
 local function createTab(name, icon, desc)
-	local y = 8 + tabCount * LAYOUT.tabHeight
 	tabCount = tabCount + 1
+	local slot = tabSlot[name] or (#TAB_ORDER + tabCount)
+	local y = 8 + (slot - 1) * LAYOUT.tabHeight
  
 	local tabBtn = button(tabList, {
 		Position = UDim2.fromOffset(0, y),
@@ -4359,7 +4445,8 @@ local function createTab(name, icon, desc)
 		y = y, desc = desc, page = page, button = tabBtn,
 		title = title, paint = paint, headerIcon = headerIcon,
 	}
-	tabList.CanvasSize = UDim2.fromOffset(0, y + LAYOUT.tabHeight + 4)
+	tabCanvasBottom = math.max(tabCanvasBottom, y + LAYOUT.tabHeight + 4)
+	tabList.CanvasSize = UDim2.fromOffset(0, tabCanvasBottom)
 	track(tabBtn.Activated:Connect(function()
 		selectTab(name)
 	end))
